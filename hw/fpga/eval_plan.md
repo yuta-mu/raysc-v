@@ -43,15 +43,15 @@ hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1_VGA explore
 
 ### Step B: `.hex` 生成（コンパイラ最適化 × アクセラレータ組合せ）
 
-最新コンパイラ（`origin/feat/rayqc` `aa832a4`: `-O0`〜`-O3`, 分岐融合・MMIO 安全 CSE・強化 `runtime_math` 対応。`--march=rv32i` は未実装）を用いて生成した評価用 `.hex` **17本**を `build/eval_hex/` に配置済みです。
+最新コンパイラ（`origin/feat/rayqc` `aa832a4`: `-O0`〜`-O3`, 分岐融合・MMIO 安全 CSE・強化 `runtime_math` 対応。`--march=rv32i` は未実装）を用いて生成した評価用 `.hex` **17本**（`off`/`math` は `hit_sphere_t` / `hit_sphere_record` 分離・早期深度カリング版 [programs/raytracer/main.rq](../../programs/raytracer/main.rq) 使用）＋ソフト/算術 VGA ミラー版 **3本**（計 20本）を `build/eval_hex/` に配置済みです。
 `-O0`: なし / `-O1`: inline + fold / `-O2`: + regalloc / `-O3`: ロード使用ハザード回避・CSE・強度削減・分岐融合。
 
 #### 実測対象ビットストリーム一覧（計 29 本 = opt 16 + mul 10 + VGA 3）
 
 1. **最適化効果 (`-O0` / `-O1` / `-O2` / `-O3`) × 代表 HW 4段階**（各 4本 = 16本）
-   - `RV32IM_pipe1` : `origin/feat/rayqc:programs/raytracer/main.rq` × `--march=rv32im --accel=off` -> `build/eval_hex/im_off_O{0..3}.hex`
-   - `RV32IM_Zbb_pipe1` : `origin/feat/rayqc:programs/raytracer/main.rq` × `--march=rv32im_zbb --accel=off` -> `build/eval_hex/zbb_off_O{0..3}.hex`
-   - `RV32IM_Zbb_C0_pipe1` : `origin/feat/rayqc:programs/raytracer/main.rq` × `--march=rv32im_zbb --accel=math` -> `build/eval_hex/zbb_math_O{0..3}.hex`
+   - `RV32IM_pipe1` : `programs/raytracer/main.rq` × `--march=rv32im --accel=off` -> `build/eval_hex/im_off_O{0..3}.hex`
+   - `RV32IM_Zbb_pipe1` : `programs/raytracer/main.rq` × `--march=rv32im_zbb --accel=off` -> `build/eval_hex/zbb_off_O{0..3}.hex`
+   - `RV32IM_Zbb_C0_pipe1` : `programs/raytracer/main.rq` × `--march=rv32im_zbb --accel=math` -> `build/eval_hex/zbb_math_O{0..3}.hex`
    - `RV32IM_Zbb_C0_Accel_pipe1` : `programs/raytracer/main_ar.rq` × `--march=rv32im_zbb --accel=isect` -> `build/eval_hex/zbb_isect_O{0..3}.hex`
 2. **乗算/ストール方式 (`_comb1` / `_comb0` / `_pipe1_q0`) の横比較**（`-O3` 固定、計 10本）
    - `RV32IM_comb1` / `RV32IM_comb0` (`build/eval_hex/im_off_O3.hex`)
@@ -60,6 +60,7 @@ hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1_VGA explore
    - `RV32IM_Zbb_C0_Accel_comb1` / `RV32IM_Zbb_C0_Accel_comb0` / `RV32IM_Zbb_C0_Accel_pipe1_q0` (`build/eval_hex/zbb_isect_O3.hex`)
 3. **VGA 実機デモ用（`-O3` + UART/VRAM 同時出力、計 3本）**
    - `RV32IM_Zbb_C0_Accel_comb1_VGA` / `_comb0_VGA` / `_pipe1_VGA` (`build/eval_hex/zbb_isect_O3_vga.hex` / `build/programs/raytracer/main_ar_vga.hex`)
+   - ※ ソフト／算術版の VGA ミラー比較用として `build/eval_hex/im_off_O3_vga.hex`・`build/eval_hex/zbb_off_O3_vga.hex`・`build/eval_hex/zbb_math_O3_vga.hex` も生成済みです。
 
 | ラベル (`cycles_template.csv`) | `.hex` (`build/eval_hex/`) | `RAYQ_FLAGS` | 対応 HW 構成 (`hw_config`) |
 | --- | --- | --- | --- |

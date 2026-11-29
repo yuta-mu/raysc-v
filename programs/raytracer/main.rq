@@ -16,112 +16,112 @@ const MAT_METAL: i32 = 1;
 const MAT_DIELECTRIC: i32 = 2;
 
 const SPHERE_X: [q16; 64] = [
-    0.00, -4.00, 4.00, -5.68, 6.86, -7.90, 6.19, -8.13, 
-    -3.54, 7.53, -6.02, 1.48, -0.44, 7.84, 7.96, -7.17, 
-    -3.50, -4.94, 5.71, -7.55, -4.70, 3.31, 7.07, 1.08, 
-    8.13, 5.08, -1.92, -7.83, 4.38, -1.02, 8.38, 6.15, 
-    -5.80, -0.17, -4.10, 1.01, 0.61, -1.43, -3.83, 6.02, 
-    2.36, 4.13, -2.05, 9.00, 1.93, -2.26, -4.48, -1.12, 
-    3.47, -2.06, -5.37, 6.57, 8.94, 5.16, 7.21, -6.80, 
+    0.00, -4.00, 4.00, -5.68, 6.86, -7.90, 6.19, -8.13,
+    -3.54, 7.53, -6.02, 1.48, -0.44, 7.84, 7.96, -7.17,
+    -3.50, -4.94, 5.71, -7.55, -4.70, 3.31, 7.07, 1.08,
+    8.13, 5.08, -1.92, -7.83, 4.38, -1.02, 8.38, 6.15,
+    -5.80, -0.17, -4.10, 1.01, 0.61, -1.43, -3.83, 6.02,
+    2.36, 4.13, -2.05, 9.00, 1.93, -2.26, -4.48, -1.12,
+    3.47, -2.06, -5.37, 6.57, 8.94, 5.16, 7.21, -6.80,
     0.95, -2.54, -6.16, -8.42, 7.48, -7.67, 0.35, -7.26
 ];
 
 const SPHERE_Y: [q16; 64] = [
-    1.00, 1.00, 1.00, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
+    1.00, 1.00, 1.00, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
     0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20
 ];
 
 const SPHERE_Z: [q16; 64] = [
-    0.00, 0.00, 0.00, -3.72, 3.37, -0.49, -0.04, -2.10, 
-    1.71, 1.77, 0.66, 1.55, 2.15, -0.29, 1.13, 2.23, 
-    3.07, -1.37, 1.48, 0.94, 1.25, -1.03, -3.62, -1.13, 
-    -3.04, 0.61, -0.43, 2.91, 1.72, 2.72, 2.52, -1.04, 
-    1.68, -1.50, -3.27, -2.68, 2.69, 0.39, -1.97, 3.76, 
-    -0.42, -2.13, 3.52, -3.38, 3.07, -2.64, 3.58, 1.67, 
-    2.92, 2.73, -2.22, 1.91, 0.73, -0.59, 2.52, -1.17, 
+    0.00, 0.00, 0.00, -3.72, 3.37, -0.49, -0.04, -2.10,
+    1.71, 1.77, 0.66, 1.55, 2.15, -0.29, 1.13, 2.23,
+    3.07, -1.37, 1.48, 0.94, 1.25, -1.03, -3.62, -1.13,
+    -3.04, 0.61, -0.43, 2.91, 1.72, 2.72, 2.52, -1.04,
+    1.68, -1.50, -3.27, -2.68, 2.69, 0.39, -1.97, 3.76,
+    -0.42, -2.13, 3.52, -3.38, 3.07, -2.64, 3.58, 1.67,
+    2.92, 2.73, -2.22, 1.91, 0.73, -0.59, 2.52, -1.17,
     -3.45, 0.00, -0.35, -3.22, -2.21, -3.01, 3.71, -2.18
 ];
 
 const SPHERE_R: [q16; 64] = [
-    1.00, 1.00, 1.00, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
-    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 
+    1.00, 1.00, 1.00, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
     0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20
 ];
 
 const SPHERE_R2: [q16; 64] = [
-    1.00, 1.00, 1.00, 0.04, 0.04, 0.04, 0.04, 0.04, 
-    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 
-    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 
-    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 
-    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 
-    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 
-    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 
+    1.00, 1.00, 1.00, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
     0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04
 ];
 
 const SPHERE_MAT: [i32; 64] = [
-    2, 0, 1, 2, 1, 0, 2, 0, 
-    0, 1, 0, 2, 2, 1, 0, 2, 
-    0, 0, 1, 0, 1, 0, 2, 1, 
-    0, 1, 1, 0, 1, 0, 0, 0, 
-    1, 0, 0, 0, 0, 0, 2, 1, 
-    1, 0, 0, 0, 1, 0, 1, 0, 
-    0, 0, 0, 2, 0, 0, 0, 0, 
+    2, 0, 1, 2, 1, 0, 2, 0,
+    0, 1, 0, 2, 2, 1, 0, 2,
+    0, 0, 1, 0, 1, 0, 2, 1,
+    0, 1, 1, 0, 1, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 2, 1,
+    1, 0, 0, 0, 1, 0, 1, 0,
+    0, 0, 0, 2, 0, 0, 0, 0,
     0, 1, 0, 0, 0, 2, 0, 0
 ];
 
 const SPHERE_AR: [q16; 64] = [
-    1.00, 0.50, 0.80, 1.00, 0.87, 0.09, 1.00, 0.15, 
-    0.86, 0.37, 0.87, 1.00, 1.00, 0.95, 0.11, 1.00, 
-    0.88, 0.13, 0.28, 0.10, 0.40, 0.28, 1.00, 0.86, 
-    0.16, 0.42, 0.34, 0.43, 0.46, 0.86, 0.65, 0.13, 
-    0.86, 0.05, 0.77, 0.05, 0.66, 0.62, 1.00, 0.92, 
-    0.83, 0.87, 0.93, 0.06, 0.56, 0.49, 0.73, 0.85, 
-    0.90, 0.71, 0.54, 1.00, 0.25, 0.85, 0.93, 0.64, 
+    1.00, 0.50, 0.80, 1.00, 0.87, 0.09, 1.00, 0.15,
+    0.86, 0.37, 0.87, 1.00, 1.00, 0.95, 0.11, 1.00,
+    0.88, 0.13, 0.28, 0.10, 0.40, 0.28, 1.00, 0.86,
+    0.16, 0.42, 0.34, 0.43, 0.46, 0.86, 0.65, 0.13,
+    0.86, 0.05, 0.77, 0.05, 0.66, 0.62, 1.00, 0.92,
+    0.83, 0.87, 0.93, 0.06, 0.56, 0.49, 0.73, 0.85,
+    0.90, 0.71, 0.54, 1.00, 0.25, 0.85, 0.93, 0.64,
     0.82, 0.93, 0.30, 0.89, 0.95, 1.00, 0.07, 0.06
 ];
 
 const SPHERE_AG: [q16; 64] = [
-    1.00, 0.90, 0.70, 1.00, 0.46, 0.09, 1.00, 0.90, 
-    0.83, 0.90, 0.69, 1.00, 1.00, 0.46, 0.94, 1.00, 
-    0.10, 0.87, 0.87, 0.87, 0.89, 0.06, 1.00, 0.82, 
-    0.90, 0.95, 0.94, 0.16, 0.50, 0.09, 0.88, 0.85, 
-    0.42, 0.82, 0.87, 0.86, 0.07, 0.92, 1.00, 0.61, 
-    0.91, 0.06, 0.13, 0.87, 0.93, 0.05, 0.30, 0.06, 
-    0.64, 0.90, 0.07, 1.00, 0.89, 0.09, 0.87, 0.93, 
+    1.00, 0.90, 0.70, 1.00, 0.46, 0.09, 1.00, 0.90,
+    0.83, 0.90, 0.69, 1.00, 1.00, 0.46, 0.94, 1.00,
+    0.10, 0.87, 0.87, 0.87, 0.89, 0.06, 1.00, 0.82,
+    0.90, 0.95, 0.94, 0.16, 0.50, 0.09, 0.88, 0.85,
+    0.42, 0.82, 0.87, 0.86, 0.07, 0.92, 1.00, 0.61,
+    0.91, 0.06, 0.13, 0.87, 0.93, 0.05, 0.30, 0.06,
+    0.64, 0.90, 0.07, 1.00, 0.89, 0.09, 0.87, 0.93,
     0.88, 0.29, 0.88, 0.05, 0.09, 1.00, 0.96, 0.24
 ];
 
 const SPHERE_AB: [q16; 64] = [
-    1.00, 1.00, 0.60, 1.00, 0.47, 0.90, 1.00, 0.23, 
-    0.07, 0.49, 0.06, 1.00, 1.00, 0.90, 0.51, 1.00, 
-    0.15, 0.65, 0.88, 0.16, 0.81, 0.92, 1.00, 0.36, 
-    0.74, 0.75, 0.60, 0.87, 0.95, 0.95, 0.10, 0.20, 
-    0.58, 0.93, 0.08, 0.44, 0.91, 0.07, 1.00, 0.46, 
-    0.42, 0.31, 0.37, 0.71, 0.46, 0.89, 0.91, 0.61, 
-    0.09, 0.14, 0.89, 1.00, 0.09, 0.05, 0.09, 0.09, 
+    1.00, 1.00, 0.60, 1.00, 0.47, 0.90, 1.00, 0.23,
+    0.07, 0.49, 0.06, 1.00, 1.00, 0.90, 0.51, 1.00,
+    0.15, 0.65, 0.88, 0.16, 0.81, 0.92, 1.00, 0.36,
+    0.74, 0.75, 0.60, 0.87, 0.95, 0.95, 0.10, 0.20,
+    0.58, 0.93, 0.08, 0.44, 0.91, 0.07, 1.00, 0.46,
+    0.42, 0.31, 0.37, 0.71, 0.46, 0.89, 0.91, 0.61,
+    0.09, 0.14, 0.89, 1.00, 0.09, 0.05, 0.09, 0.09,
     0.08, 0.60, 0.04, 0.23, 0.37, 1.00, 0.87, 0.86
 ];
 
 const SPHERE_PARAM: [q16; 64] = [
-    1.50, 0.00, 0.00, 1.50, 0.14, 0.00, 1.50, 0.00, 
-    0.00, 0.05, 0.00, 1.50, 1.50, 0.04, 0.00, 1.50, 
-    0.00, 0.00, 0.14, 0.00, 0.15, 0.00, 1.50, 0.12, 
-    0.00, 0.16, 0.16, 0.00, 0.08, 0.00, 0.00, 0.00, 
-    0.09, 0.00, 0.00, 0.00, 0.00, 0.00, 1.50, 0.14, 
-    0.05, 0.00, 0.00, 0.00, 0.02, 0.00, 0.01, 0.00, 
-    0.00, 0.00, 0.00, 1.50, 0.00, 0.00, 0.00, 0.00, 
+    1.50, 0.00, 0.00, 1.50, 0.14, 0.00, 1.50, 0.00,
+    0.00, 0.05, 0.00, 1.50, 1.50, 0.04, 0.00, 1.50,
+    0.00, 0.00, 0.14, 0.00, 0.15, 0.00, 1.50, 0.12,
+    0.00, 0.16, 0.16, 0.00, 0.08, 0.00, 0.00, 0.00,
+    0.09, 0.00, 0.00, 0.00, 0.00, 0.00, 1.50, 0.14,
+    0.05, 0.00, 0.00, 0.00, 0.02, 0.00, 0.01, 0.00,
+    0.00, 0.00, 0.00, 1.50, 0.00, 0.00, 0.00, 0.00,
     0.00, 0.14, 0.00, 0.00, 0.00, 1.50, 0.00, 0.00
 ];
 
@@ -183,30 +183,6 @@ struct TraceResult {
     color: vec3,
 }
 
-fn q_abs(x: q16) -> q16 {
-    if (x < 0.0) {
-        return -x;
-    }
-    return x;
-}
-
-fn q_min(a: q16, b: q16) -> q16 {
-    if (a < b) {
-        return a;
-    }
-    return b;
-}
-
-fn q_clamp(x: q16, lo: q16, hi: q16) -> q16 {
-    if (x < lo) {
-        return lo;
-    }
-    if (x > hi) {
-        return hi;
-    }
-    return x;
-}
-
 fn ratio_i32(n: i32, d: i32) -> q16 {
     return ULP * ((n << 16) / d);
 }
@@ -229,14 +205,6 @@ fn q_tan_small(x: q16) -> q16 {
     return x + term1 + term2;
 }
 
-fn vec3_neg(v: vec3) -> vec3 {
-    return vec3(-v.x, -v.y, -v.z);
-}
-
-fn vec3_mul_elem(a: vec3, b: vec3) -> vec3 {
-    return vec3(a.x * b.x, a.y * b.y, a.z * b.z);
-}
-
 fn vec3_cross(a: vec3, b: vec3) -> vec3 {
     return vec3(
         a.y * b.z - a.z * b.y,
@@ -255,9 +223,14 @@ fn vec3_unit(v: vec3) -> vec3 {
 }
 
 fn vec3_unit_big(v: vec3) -> vec3 {
+    let m: q16;
+    let sh: i32;
     let s: vec3;
-    s = v;
-    for k in 0..8 {
+    m = qabs(v.x) | qabs(v.y) | qabs(v.z);
+    sh = max(15 - qclz(m), 0);
+    s = v >> sh;
+    if ((s <.> s) > 2.0) {
+        s = s * 0.5;
         if ((s <.> s) > 2.0) {
             s = s * 0.5;
         }
@@ -266,13 +239,13 @@ fn vec3_unit_big(v: vec3) -> vec3 {
 }
 
 fn vec3_near_zero(v: vec3) -> i32 {
-    if (q_abs(v.x) >= Q_NEAR_ZERO) {
+    if (qabs(v.x) >= Q_NEAR_ZERO) {
         return 0;
     }
-    if (q_abs(v.y) >= Q_NEAR_ZERO) {
+    if (qabs(v.y) >= Q_NEAR_ZERO) {
         return 0;
     }
-    if (q_abs(v.z) >= Q_NEAR_ZERO) {
+    if (qabs(v.z) >= Q_NEAR_ZERO) {
         return 0;
     }
     return 1;
@@ -287,10 +260,10 @@ fn vec3_refract(uv: vec3, n: vec3, ratio: q16) -> vec3 {
     let r_out_perp: vec3;
     let perp_len2: q16;
     let parallel_mag: q16;
-    cos_theta = q_min(vec3_neg(uv) <.> n, 1.0);
+    cos_theta = qmin((-uv) <.> n, 1.0);
     r_out_perp = (uv + n * cos_theta) * ratio;
     perp_len2 = r_out_perp <.> r_out_perp;
-    parallel_mag = sqrt(q_abs(1.0 - perp_len2));
+    parallel_mag = sqrt(qabs(1.0 - perp_len2));
     return r_out_perp + n * (-parallel_mag);
 }
 
@@ -301,7 +274,7 @@ fn rng_next_i32(state: i32) -> RandI32 {
     x = x ^ ((x >> 17) & 32767);
     x = x ^ (x << 5);
     out.state = x;
-    out.value = x & 2147483647;
+    out.value = andn(x, -2147483648);
     return out;
 }
 
@@ -391,134 +364,167 @@ fn ray_at(ray: Ray, t: q16) -> vec3 {
     return ray.o + ray.d * t;
 }
 
-fn hit_ground(ray: Ray, t_min: q16, t_max: q16) -> HitRecord {
-    let rec: HitRecord;
+// 地面の交差距離判定のみ (当たれば root, 外れれば Q_INF)
+fn hit_ground_t(ray: Ray, t_min: q16, t_max: q16) -> q16 {
     let os: vec3;
     let bs: q16;
     let ks: q16;
     let disc: q16;
     let tau: q16;
     let root: q16;
-    let p: vec3;
-
-    rec.hit = 0;
-    rec.p = vec3(0.0, 0.0, 0.0);
-    rec.normal = vec3(0.0, 1.0, 0.0);
-    rec.t = 0.0;
-    rec.front_face = 1;
-    rec.mat_kind = MAT_LAMBERTIAN;
-    rec.albedo = vec3(0.5, 0.5, 0.5);
-    rec.fuzz_or_ref_idx = 0.0;
 
     os = ray.o * 0.125;
     bs = (os <.> ray.d) + 125.0 * ray.d.y;
     if (bs >= 0.0) {
-        return rec;
+        return Q_INF;
     }
     ks = (os <.> os) + 31.25 * ray.o.y;
     disc = bs * bs - ks;
     if (disc < 0.0) {
-        return rec;
+        return Q_INF;
     }
     tau = -bs - sqrt(disc);
     root = tau * 8.0;
     if (root <= t_min || root >= t_max) {
-        return rec;
+        return Q_INF;
     }
-    p = ray_at(ray, root);
+    return root;
+}
+
+// 地面が最前面と確定したときだけ呼ばれる法線・マテリアル構築
+fn hit_ground_record(ray: Ray, t: q16) -> HitRecord {
+    let rec: HitRecord;
+    let p: vec3;
+
+    p = ray_at(ray, t);
     rec.hit = 1;
-    rec.t = root;
+    rec.t = t;
     rec.p = p;
     rec.normal = vec3_unit(vec3(
         p.x * 0.001,
         1.0 + p.y * 0.001,
         p.z * 0.001
     ));
+    rec.front_face = 1;
+    rec.mat_kind = MAT_LAMBERTIAN;
+    rec.albedo = vec3(0.5, 0.5, 0.5);
+    rec.fuzz_or_ref_idx = 0.0;
     return rec;
 }
 
-fn hit_sphere(index: i32, ray: Ray, t_min: q16, t_max: q16) -> HitRecord {
-    let rec: HitRecord;
+// 球の交差距離判定のみ (bit-exact な早期深度カリング付き)
+fn hit_sphere_t(index: i32, ray: Ray, t_min: q16, t_max: q16) -> q16 {
     let center: vec3;
     let radius: q16;
-    let radius2: q16;
     let oc: vec3;
     let b: q16;
     let perp: vec3;
     let disc: q16;
     let sqrtd: q16;
     let root: q16;
+
+    center = vec3(SPHERE_X[index], SPHERE_Y[index], SPHERE_Z[index]);
+    radius = SPHERE_R[index];
+
+    oc = ray.o - center;
+    b = oc <.> ray.d;
+
+    // 進行方向の背後、または球の最前面 (-b - radius) が既に t_max 以上の場合は即棄却
+    if (b >= radius || (-b - radius) >= t_max) {
+        return Q_INF;
+    }
+
+    perp = oc - ray.d * b;
+    if (qabs(perp.x) > radius || qabs(perp.y) > radius || qabs(perp.z) > radius) {
+        return Q_INF;
+    }
+
+    disc = SPHERE_R2[index] - (perp <.> perp);
+    if (disc < 0.0) {
+        return Q_INF;
+    }
+
+    sqrtd = sqrt(disc);
+    root = -b - sqrtd;
+    if (root <= t_min || root >= t_max) {
+        if (SPHERE_MAT[index] != MAT_DIELECTRIC) {
+            return Q_INF;
+        }
+        root = -b + sqrtd;
+        if (root <= t_min || root >= t_max) {
+            return Q_INF;
+        }
+    }
+    return root;
+}
+
+// 最前面の球が確定したときだけ呼ばれる法線・マテリアル構築
+fn hit_sphere_record(index: i32, ray: Ray, t: q16) -> HitRecord {
+    let rec: HitRecord;
+    let center: vec3;
+    let radius: q16;
     let n: vec3;
 
     center = vec3(SPHERE_X[index], SPHERE_Y[index], SPHERE_Z[index]);
     radius = SPHERE_R[index];
-    radius2 = SPHERE_R2[index];
 
-    rec.hit = 0;
-    rec.p = vec3(0.0, 0.0, 0.0);
-    rec.normal = vec3(0.0, 0.0, 0.0);
-    rec.t = 0.0;
-    rec.front_face = 0;
-    rec.mat_kind = SPHERE_MAT[index];
-    rec.albedo = vec3(SPHERE_AR[index], SPHERE_AG[index], SPHERE_AB[index]);
-    rec.fuzz_or_ref_idx = SPHERE_PARAM[index];
-
-    oc = ray.o - center;
-    b = oc <.> ray.d;
-    if (b >= radius) {
-        return rec;
-    }
-    perp = oc - ray.d * b;
-    if (q_abs(perp.x) > radius || q_abs(perp.y) > radius || q_abs(perp.z) > radius) {
-        return rec;
-    }
-    disc = radius2 - (perp <.> perp);
-    if (disc < 0.0) {
-        return rec;
-    }
-    sqrtd = sqrt(disc);
-    root = -b - sqrtd;
-    if (root <= t_min || root >= t_max) {
-        if (rec.mat_kind != MAT_DIELECTRIC) {
-            return rec;
-        }
-        root = -b + sqrtd;
-        if (root <= t_min || root >= t_max) {
-            return rec;
-        }
-    }
-
-    n = vec3_unit(ray_at(ray, root) - center);
+    n = vec3_unit(ray_at(ray, t) - center);
     rec.hit = 1;
-    rec.t = root;
+    rec.t = t;
     rec.p = center + n * radius;
     if ((ray.d <.> n) < 0.0) {
         rec.front_face = 1;
         rec.normal = n;
     } else {
         rec.front_face = 0;
-        rec.normal = vec3_neg(n);
+        rec.normal = -n;
     }
+    rec.mat_kind = SPHERE_MAT[index];
+    rec.albedo = vec3(SPHERE_AR[index], SPHERE_AG[index], SPHERE_AB[index]);
+    rec.fuzz_or_ref_idx = SPHERE_PARAM[index];
     return rec;
 }
 
+// シーン交差判定 (将来アクセラレータ化する際はループ部分を置き換えるだけで完結)
 fn world_hit(ray: Ray, t_min: q16, t_max: q16) -> HitRecord {
-    let best: HitRecord;
-    let temp: HitRecord;
     let closest: q16;
-    best = hit_ground(ray, t_min, t_max);
+    let best_index: i32;
+    let temp_t: q16;
+    let miss_rec: HitRecord;
+
     closest = t_max;
-    if (best.hit != 0) {
-        closest = best.t;
+    best_index = -1;
+
+    temp_t = hit_ground_t(ray, t_min, closest);
+    if (temp_t < closest) {
+        closest = temp_t;
+        best_index = NUM_SPHERES;
     }
+
     for i in 0..NUM_SPHERES {
-        temp = hit_sphere(i, ray, t_min, closest);
-        if (temp.hit != 0) {
-            closest = temp.t;
-            best = temp;
+        temp_t = hit_sphere_t(i, ray, t_min, closest);
+        if (temp_t < closest) {
+            closest = temp_t;
+            best_index = i;
         }
     }
-    return best;
+
+    if (best_index == NUM_SPHERES) {
+        return hit_ground_record(ray, closest);
+    }
+    if (best_index >= 0) {
+        return hit_sphere_record(best_index, ray, closest);
+    }
+
+    miss_rec.hit = 0;
+    miss_rec.p = vec3(0.0, 0.0, 0.0);
+    miss_rec.normal = vec3(0.0, 0.0, 0.0);
+    miss_rec.t = 0.0;
+    miss_rec.front_face = 0;
+    miss_rec.mat_kind = 0;
+    miss_rec.albedo = vec3(0.0, 0.0, 0.0);
+    miss_rec.fuzz_or_ref_idx = 0.0;
+    return miss_rec;
 }
 
 fn schlick_reflectance(cosine: q16, refraction_index: q16) -> q16 {
@@ -582,8 +588,8 @@ fn material_scatter(state: i32, ray_in: Ray, rec: HitRecord) -> ScatterResult {
     } else {
         ratio = rec.fuzz_or_ref_idx;
     }
-    cos_theta = q_min(vec3_neg(ray_in.d) <.> rec.normal, 1.0);
-    sin_theta = sqrt(q_abs(1.0 - cos_theta * cos_theta));
+    cos_theta = qmin((-ray_in.d) <.> rec.normal, 1.0);
+    sin_theta = sqrt(qabs(1.0 - cos_theta * cos_theta));
     if (ratio * sin_theta > 1.0) {
         direction = vec3_reflect(ray_in.d, rec.normal);
     } else {
@@ -635,7 +641,7 @@ fn camera_init() -> Camera {
 
     cam.center = lookfrom;
     cam.viewport_u = u * viewport_width;
-    cam.viewport_v = vec3_neg(v) * viewport_height;
+    cam.viewport_v = (-v) * viewport_height;
     cam.viewport_upper_left = cam.center - w * focus_dist - cam.viewport_u * 0.5 - cam.viewport_v * 0.5;
 
     if (defocus_angle <= 0.0) {
@@ -707,7 +713,7 @@ fn ray_color(state: i32, initial_ray: Ray) -> TraceResult {
                 out.color = vec3(0.0, 0.0, 0.0);
                 return out;
             }
-            throughput = vec3_mul_elem(throughput, scatter.attenuation);
+            throughput = throughput <*> scatter.attenuation;
             current_ray = scatter.scattered;
         } else {
             a = 0.5 * (current_ray.d.y + 1.0);
@@ -717,7 +723,7 @@ fn ray_color(state: i32, initial_ray: Ray) -> TraceResult {
                 1.0 * (1.0 - a) + 1.0 * a
             );
             out.state = current_state;
-            out.color = vec3_mul_elem(throughput, sky);
+            out.color = throughput <*> sky;
             return out;
         }
     }
@@ -733,7 +739,7 @@ fn color_to_byte(linear_value: q16) -> i32 {
         return 0;
     }
     gamma_value = sqrt(linear_value);
-    clamped = q_clamp(gamma_value, 0.0, 0.999);
+    clamped = qmin(gamma_value, 0.999);
     return i32(clamped * 256);
 }
 
@@ -773,4 +779,3 @@ fn main() -> void {
     cam = camera_init();
     camera_render(42, cam);
 }
-
