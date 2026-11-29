@@ -32,6 +32,10 @@ set SWEEP_CONFIGS [list \
     "RV32IM_Zbb_C0_Accel_comb1" \
     "RV32IM_Zbb_C0_Accel_comb0" \
     "RV32IM_Zbb_C0_Accel_pipe1" \
+    "RV32IM_Zbb_C0_Accel_pipe1_q0" \
+    "RV32IM_Zbb_C0_Accel_comb1_VGA" \
+    "RV32IM_Zbb_C0_Accel_comb0_VGA" \
+    "RV32IM_Zbb_C0_Accel_pipe1_VGA" \
 ]
 
 # 各構成の top.sv パラメータ定義

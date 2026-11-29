@@ -43,44 +43,47 @@ hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1_VGA explore
 
 ### Step B: `.hex` 生成（コンパイラ最適化 × アクセラレータ組合せ）
 
-最新コンパイラは `feat/c11-isect` ブランチの `rayqc`、レイトレーサ `.rq` は `main` ブランチの `main.rq` / `main_ar.rq` を使用します。
-`-O0`: なし / `-O1`: inline + fold / `-O2`: + regalloc / `-O3`: ロード使用ハザード回避・局所CSE・強度削減（コンパイラ班実装予定）。
+最新コンパイラ（`origin/feat/rayqc` `aa832a4`: `-O0`〜`-O3`, 分岐融合・MMIO 安全 CSE・強化 `runtime_math` 対応。`--march=rv32i` は未実装）を用いて生成した評価用 `.hex` **17本**を `build/eval_hex/` に配置済みです。
+`-O0`: なし / `-O1`: inline + fold / `-O2`: + regalloc / `-O3`: ロード使用ハザード回避・CSE・強度削減・分岐融合。
 
-#### 実測対象を絞った推奨セット（計 24〜28 本）
+#### 実測対象ビットストリーム一覧（計 29 本 = opt 16 + mul 10 + VGA 3）
 
 1. **最適化効果 (`-O0` / `-O1` / `-O2` / `-O3`) × 代表 HW 4段階**（各 4本 = 16本）
-   - `RV32IM_pipe1` : `main.rq` × `--march=rv32im --accel=off` (`O0..O3`)
-   - `RV32IM_Zbb_pipe1` : `main.rq` × `--march=rv32im_zbb --accel=off` (`O0..O3`)
-   - `RV32IM_Zbb_C0_pipe1` : `main.rq` × `--march=rv32im_zbb --accel=math` (`O0..O3`)
-   - `RV32IM_Zbb_C0_Accel_pipe1` : `main_ar.rq` × `--march=rv32im_zbb --accel=isect` (`O0..O3`)
-2. **乗算/ストール方式 (`_comb1` / `_comb0` / `_pipe1` / `_pipe1_q0`) の横比較**（`-O2` または `-O3` 固定、計 10本 + Zbb 対照 1〜2本）
-   - `RV32IM_comb1` / `RV32IM_comb0` (`--accel=off`)
-   - `RV32IM_Zbb_comb1` / `RV32IM_Zbb_comb0` (`--accel=off`)
-   - `RV32IM_Zbb_C0_comb1` / `RV32IM_Zbb_C0_comb0` / `RV32IM_Zbb_C0_pipe1_q0` (`--accel=math`)
-   - `RV32IM_Zbb_C0_Accel_comb1` / `RV32IM_Zbb_C0_Accel_comb0` / `RV32IM_Zbb_C0_Accel_pipe1_q0` (`--accel=isect`)
+   - `RV32IM_pipe1` : `origin/feat/rayqc:programs/raytracer/main.rq` × `--march=rv32im --accel=off` -> `build/eval_hex/im_off_O{0..3}.hex`
+   - `RV32IM_Zbb_pipe1` : `origin/feat/rayqc:programs/raytracer/main.rq` × `--march=rv32im_zbb --accel=off` -> `build/eval_hex/zbb_off_O{0..3}.hex`
+   - `RV32IM_Zbb_C0_pipe1` : `origin/feat/rayqc:programs/raytracer/main.rq` × `--march=rv32im_zbb --accel=math` -> `build/eval_hex/zbb_math_O{0..3}.hex`
+   - `RV32IM_Zbb_C0_Accel_pipe1` : `programs/raytracer/main_ar.rq` × `--march=rv32im_zbb --accel=isect` -> `build/eval_hex/zbb_isect_O{0..3}.hex`
+2. **乗算/ストール方式 (`_comb1` / `_comb0` / `_pipe1_q0`) の横比較**（`-O3` 固定、計 10本）
+   - `RV32IM_comb1` / `RV32IM_comb0` (`build/eval_hex/im_off_O3.hex`)
+   - `RV32IM_Zbb_comb1` / `RV32IM_Zbb_comb0` (`build/eval_hex/zbb_off_O3.hex`)
+   - `RV32IM_Zbb_C0_comb1` / `RV32IM_Zbb_C0_comb0` / `RV32IM_Zbb_C0_pipe1_q0` (`build/eval_hex/zbb_math_O3.hex`)
+   - `RV32IM_Zbb_C0_Accel_comb1` / `RV32IM_Zbb_C0_Accel_comb0` / `RV32IM_Zbb_C0_Accel_pipe1_q0` (`build/eval_hex/zbb_isect_O3.hex`)
+3. **VGA 実機デモ用（`-O3` + UART/VRAM 同時出力、計 3本）**
+   - `RV32IM_Zbb_C0_Accel_comb1_VGA` / `_comb0_VGA` / `_pipe1_VGA` (`build/eval_hex/zbb_isect_O3_vga.hex` / `build/programs/raytracer/main_ar_vga.hex`)
 
-| ラベル例 | プログラム | `RAYQ_FLAGS` | 対応 HW 構成 (`hw_config`) |
+| ラベル (`cycles_template.csv`) | `.hex` (`build/eval_hex/`) | `RAYQ_FLAGS` | 対応 HW 構成 (`hw_config`) |
 | --- | --- | --- | --- |
-| `O0_base` | `programs/raytracer/main.rq` | `-O0 --march=rv32im --accel=off` | `RV32IM_pipe1` |
-| `O1_base` | `programs/raytracer/main.rq` | `-O1 --march=rv32im --accel=off` | `RV32IM_pipe1` |
-| `O2_base` | `programs/raytracer/main.rq` | `-O2 --march=rv32im --accel=off` | `RV32IM_pipe1` |
-| `O3_base` | `programs/raytracer/main.rq` | `-O3 --march=rv32im --accel=off` | `RV32IM_pipe1` |
-| `O3_zbb` | `programs/raytracer/main.rq` | `-O3 --march=rv32im_zbb --accel=off` | `RV32IM_Zbb_pipe1` |
-| `O0_math` | `programs/raytracer/main.rq` | `-O0 --march=rv32im_zbb --accel=math` | `RV32IM_Zbb_C0_pipe1` |
-| `O1_math` | `programs/raytracer/main.rq` | `-O1 --march=rv32im_zbb --accel=math` | `RV32IM_Zbb_C0_pipe1` |
-| `O2_math` | `programs/raytracer/main.rq` | `-O2 --march=rv32im_zbb --accel=math` | `RV32IM_Zbb_C0_pipe1` |
-| `O3_math` | `programs/raytracer/main.rq` | `-O3 --march=rv32im_zbb --accel=math` | `RV32IM_Zbb_C0_pipe1` |
-| `O0_isect` | `programs/raytracer/main_ar.rq` | `-O0 --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_pipe1` |
-| `O1_isect` | `programs/raytracer/main_ar.rq` | `-O1 --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_pipe1` |
-| `O2_isect` | `programs/raytracer/main_ar.rq` | `-O2 --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_pipe1` |
-| `O3_isect` | `programs/raytracer/main_ar.rq` | `-O3 --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_pipe1` |
-| `O3_isect_comb0` | `programs/raytracer/main_ar.rq` | `-O3 --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_comb0` |
+| `O0_base`..`O3_base` | `im_off_O{0..3}.hex` | `-O{0..3} --march=rv32im --accel=off` | `RV32IM_pipe1` |
+| `O0_zbb`..`O3_zbb` | `zbb_off_O{0..3}.hex` | `-O{0..3} --march=rv32im_zbb --accel=off` | `RV32IM_Zbb_pipe1` |
+| `O0_math`..`O3_math` | `zbb_math_O{0..3}.hex` | `-O{0..3} --march=rv32im_zbb --accel=math` | `RV32IM_Zbb_C0_pipe1` |
+| `O0_isect`..`O3_isect` | `zbb_isect_O{0..3}.hex` | `-O{0..3} --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_pipe1` |
+| `O3_base_comb1` / `O3_base_comb0` | `im_off_O3.hex` | `-O3 --march=rv32im --accel=off` | `RV32IM_comb1` / `RV32IM_comb0` |
+| `O3_zbb_comb1` / `O3_zbb_comb0` | `zbb_off_O3.hex` | `-O3 --march=rv32im_zbb --accel=off` | `RV32IM_Zbb_comb1` / `RV32IM_Zbb_comb0` |
+| `O3_math_comb1` / `_comb0` / `_pipe1_q0` | `zbb_math_O3.hex` | `-O3 --march=rv32im_zbb --accel=math` | `RV32IM_Zbb_C0_{comb1,comb0,pipe1_q0}` |
+| `O3_isect_comb1` / `_comb0` / `_pipe1_q0` | `zbb_isect_O3.hex` | `-O3 --march=rv32im_zbb --accel=isect` | `RV32IM_Zbb_C0_Accel_{comb1,comb0,pipe1_q0}` |
+| `O3_isect_{comb1,comb0,pipe1}_vga` | `zbb_isect_O3_vga.hex` | `-O3 --march=rv32im_zbb --accel=isect` (+VGA mirror) | `RV32IM_Zbb_C0_Accel_{comb1,comb0,pipe1}_VGA` |
 
 ### Step C: 実機書き込みと `.hex` 差し替えビルド
 
 ```bat
-:: 1. 指定した構成と .hex でビットストリーム生成 (既定は毎回 Performance_Explore)
-hw\fpga\build_bit.bat RV32IM_Zbb_C0_Accel_pipe1 build\programs\raytracer\main_ar.hex
+:: 1a. まずは高速に回る Accel + VGA の 10 本を一括生成 (再開可能・既存はスキップ)
+hw\fpga\build_all_bits.bat fast
+
+:: 1b. 全 29 本 (VGA 3 + opt 16 + mul 10) を一括生成する場合
+hw\fpga\build_all_bits.bat all
+
+:: 1c. 単発生成する場合
+hw\fpga\build_bit.bat RV32IM_Zbb_C0_Accel_comb1_VGA build\eval_hex\zbb_isect_O3_vga.hex
 
 :: 2. FPGA へ書き込み (50 MHz 動作で PPM 完全一致と cycles / instret を記録)
 hw\fpga\program_fpga.bat
@@ -88,15 +91,8 @@ hw\fpga\program_fpga.bat
 
 ### Step D: 計測結果を CSV にまとめて比較表を自動生成
 
-以下のような `cycles.csv` を用意し（`instret` は省略可）、`tools/eval_table.py` を実行します。
-
-```csv
-label,opt,hw_config,cycles,instret
-O0_base,-O0,RV32IM_pipe1,322506334843,228460940306
-O3_zbb,-O3,RV32IM_Zbb_pipe1,317433514069,226565935882
-O3_math,-O3,RV32IM_Zbb_C0_pipe1,244312299470,174867980599
-O3_full,-O3,RV32IM_Zbb_C0_Accel_pipe1,16394559321,11419389700
-```
+[hw/fpga/cycles_template.csv](cycles_template.csv) をコピーして実測 `cycles` / `instret` を記入し、未計測の行を削除してから `tools/eval_table.py` を実行します（`instret` は省略可）。
+※ `build/vivado_sweep/summary.csv` に `*_VGA` 3構成（`run_sweep.bat search ... explore`）の結果行が未追記の場合は先に追記してください。また `RV32IM_Zbb_C0_Accel_pipe1_q0` を比較表へ含める場合は事前に `hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1_q0 explore` を実行してください。
 
 ```sh
 # HW 単体サマリ表のみ確認
@@ -113,6 +109,7 @@ python3 tools/eval_table.py --cycles cycles.csv --baseline O0_base --out-csv bui
 - [x] HW パラメータ化・評価スクリプト整備 (`hw/fpga/configs.tcl` 命名規則統一済み)
 - [x] `uart_tx_fifo.sv` の Distributed RAM 分離（VGA 合流前の回路規模最適化）
 - [x] 全20構成の面積・Post-Route $F_{\max}$ 計測 (`hw\fpga\run_sweep.bat`)
-- [ ] `-O0` / `-O1` / `-O2` / `-O3` の `.hex` を `build_bit.bat` で差し替えて実測 `cycles` / `instret` を記録
+- [x] `origin/feat/rayqc` (`aa832a4`) での評価用 `.hex` 17本生成 (`build/eval_hex/`)・RTL シミュレーション事前検証・一括ビルドスクリプト整備 (`build_all_bits.bat`, `cycles_template.csv`)
+- [ ] 一括ビットストリーム生成・実機計測 (`cycles` / `instret` 記録)
 - [ ] `tools/eval_table.py` で発表用比較表・CSV を出力
 - [x] `feat/video_sub`（VGA 出力）合流・`ENABLE_VGA` パラメータ化完了（`RV32IM_Zbb_C0_Accel_comb1_VGA` / `_comb0_VGA` / `_pipe1_VGA` で最終 SoC リソース・$F_{\max}$・実機画面表示を確認）
