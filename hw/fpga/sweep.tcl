@@ -1,10 +1,11 @@
 # ==============================================================================
 # RaySC-V FPGA Sweep & Fmax Search Script (Vivado Batch)
 # Usage:
-#   vivado -mode batch -source hw/fpga/sweep.tcl [-tclargs [mode] [config_filter] [strategy]]
+#   vivado -mode batch -source hw/fpga/sweep.tcl [-tclargs [mode] [config_filter] [strategy] [force]]
 #   mode         : search (default: 50MHz + bisection Fmax) | fast (50MHz + 1 tight pass)
 #   config_filter: all (default) | <config_name>
 #   strategy     : default (default) | explore (-directive Explore)
+#   force        : 0 (default: skip configs already in summary.csv with same mode+strategy when config_filter=all) | 1 / force
 # ==============================================================================
 
 set script_dir [file dirname [file normalize [info script]]]
@@ -14,6 +15,7 @@ source [file join $script_dir "configs.tcl"]
 set mode "search"
 set cfg_filter "all"
 set strategy "default"
+set force 0
 if {$argc >= 1 && [lindex $argv 0] ne ""} {
     set mode [lindex $argv 0]
 }
@@ -22,6 +24,12 @@ if {$argc >= 2 && [lindex $argv 1] ne ""} {
 }
 if {$argc >= 3 && [lindex $argv 2] ne ""} {
     set strategy [lindex $argv 2]
+}
+if {$argc >= 4} {
+    set force_arg [string tolower [string trim [lindex $argv 3]]]
+    if {$force_arg eq "1" || $force_arg eq "force"} {
+        set force 1
+    }
 }
 
 if {$mode ne "search" && $mode ne "fast"} {
@@ -69,10 +77,28 @@ if {[llength $rtl_files] == 0} {
 
 set csv_path [file join $out_root "summary.csv"]
 set csv_header "config,mode,strategy,lut_50m,ff_50m,bram_50m,dsp_50m,cpu_lut_50m,cpu_ff_50m,wns_50m_ns,fmax_pass_mhz,pass_period_ns,wns_pass_ns,est_fmax_mhz,lut_fmax,ff_fmax,dsp_fmax,crit_startpoint,crit_endpoint"
-if {$cfg_filter eq "all" || ![file exists $csv_path]} {
+if {![file exists $csv_path]} {
     set fcsv [open $csv_path w]
     puts $fcsv $csv_header
     close $fcsv
+}
+
+proc has_completed_row {csv_path cfg_name mode strategy} {
+    if {![file exists $csv_path]} {
+        return 0
+    }
+    set fp [open $csv_path r]
+    set lines [split [string trimright [read $fp] "\r\n"] "\n"]
+    close $fp
+    foreach line [lrange $lines 1 end] {
+        set clean [string trim $line "\r\n "]
+        if {$clean eq ""} { continue }
+        set cols [split $clean ","]
+        if {[lindex $cols 0] eq $cfg_name && [lindex $cols 1] eq $mode && [lindex $cols 2] eq $strategy} {
+            return 1
+        }
+    }
+    return 0
 }
 
 proc upsert_summary_row {csv_path csv_header cfg_name new_row} {
@@ -88,15 +114,16 @@ proc upsert_summary_row {csv_path csv_header cfg_name new_row} {
     set updated 0
     set out_rows [list]
     foreach line $rows {
-        if {[string trim $line] eq ""} { continue }
-        set first_col [lindex [split $line ","] 0]
+        set clean [string trim $line "\r\n "]
+        if {$clean eq ""} { continue }
+        set first_col [lindex [split $clean ","] 0]
         if {$first_col eq $cfg_name} {
             if {!$updated} {
                 lappend out_rows $new_row
                 set updated 1
             }
         } else {
-            lappend out_rows $line
+            lappend out_rows $clean
         }
     }
     if {!$updated} {
@@ -182,6 +209,11 @@ proc save_winning_reports {cfg_dir} {
 }
 
 foreach cfg $target_configs {
+    if {$cfg_filter eq "all" && !$force && [has_completed_row $csv_path $cfg $mode $strategy]} {
+        puts "SKIP: $cfg (already in summary.csv with mode=$mode, strategy=$strategy)"
+        continue
+    }
+
     puts "======================================================================"
     puts "Sweeping config: $cfg (mode=$mode, strategy=$strategy)"
     puts "======================================================================"

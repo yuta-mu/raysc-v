@@ -13,12 +13,14 @@ set "CFG=%~2"
 if "%CFG%"=="" set "CFG=all"
 set "STRATEGY=%~3"
 if "%STRATEGY%"=="" set "STRATEGY=default"
+set "FORCE=%~4"
+if "%FORCE%"=="" set "FORCE=0"
 
 pushd "%REPO_ROOT%"
 if not exist "build\vivado_sweep" mkdir "build\vivado_sweep"
 
-echo [RaySC-V] Running sweep.tcl (mode=%MODE%, config=%CFG%, strategy=%STRATEGY%)
-call "%VIVADO_CMD%" -mode batch -log "build\vivado_sweep\vivado.log" -journal "build\vivado_sweep\vivado.jou" -source "hw\fpga\sweep.tcl" -tclargs "%MODE%" "%CFG%" "%STRATEGY%"
+echo [RaySC-V] Running sweep.tcl (mode=%MODE%, config=%CFG%, strategy=%STRATEGY%, force=%FORCE%)
+call "%VIVADO_CMD%" -mode batch -log "build\vivado_sweep\vivado.log" -journal "build\vivado_sweep\vivado.jou" -source "hw\fpga\sweep.tcl" -tclargs "%MODE%" "%CFG%" "%STRATEGY%" "%FORCE%"
 set "RC=%ERRORLEVEL%"
 popd
 exit /b %RC%

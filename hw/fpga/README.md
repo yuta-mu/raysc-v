@@ -11,16 +11,20 @@ Vivado の場所は `PATH`(`vivado.bat`)，環境変数 `VIVADO_BIN`，または
 リポジトリルートで以下を実行します(コマンドプロンプト / PowerShell 共通)．
 
 ```bat
-:: 全20構成を 50MHz 基準計測 + 二分探索 Fmax 計測 (推奨)
+:: 全24構成 (RV32I..C0_Accel_pipe1_q0 + *_VGA 3構成) を 50MHz 基準計測 + 二分探索 Fmax 計測
+:: summary.csv は保持され、同一 mode+strategy で計測済みの構成 (例: *_VGA の explore 行) は自動スキップします
+hw\fpga\run_sweep.bat search all explore
+
+:: 既定戦略 (default) で回す場合
 hw\fpga\run_sweep.bat
+
+:: 計測済みでも強制的に最初から再計測したい場合 (第4引数=1)
+hw\fpga\run_sweep.bat search all explore 1
 
 :: 高速見積もりモード (50MHz + 1回のタイト制約のみ)
 hw\fpga\run_sweep.bat fast
 
-:: 特定の 1 構成だけ計測したい場合
-hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1
-
-:: Performance_Explore (-directive Explore) で配置配線を頑張って計測したい場合 (VGA 合流後など)
+:: 特定の 1 構成だけ計測したい場合 (単発指定時は常に再計測して summary.csv を上書き更新)
 hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1 explore
 ```
 
@@ -56,8 +60,8 @@ hw\fpga\run_sweep.bat search RV32IM_Zbb_C0_Accel_pipe1 explore
 | `RV32IM_Zbb_C0_Accel_comb0` | MUL+DIV | ON | 全部 | ON | `_comb0` |
 | `RV32IM_Zbb_C0_Accel_pipe1` | MUL+DIV | ON | 全部 | ON | `_pipe1` |
 
-※ `build_bit.bat` では `RV32IM_Zbb_C0_Accel_pipe1_q0`（`_pipe1_q0`、全機能 ON）、および VGA 出力有効化構成（`ENABLE_VGA=1`）の `RV32IM_Zbb_C0_Accel_comb1_VGA` / `RV32IM_Zbb_C0_Accel_comb0_VGA` / `RV32IM_Zbb_C0_Accel_pipe1_VGA` も指定可能です（これら `*_VGA` 構成は `hw\fpga\run_sweep.bat search <構成名> explore` でも個別計測できます）。
-※ `sweep` 全 20 構成をまとめて回す場合は時間がかかるため，特定構成のみを `hw\fpga\run_sweep.bat search <構成名>` で個別追加計測することもできます(`summary.csv` の該当行を上書き・追記します)．
+※ `SWEEP_CONFIGS` は `RV32IM_Zbb_C0_Accel_pipe1_q0` と VGA 有効構成 3 種（`RV32IM_Zbb_C0_Accel_comb1_VGA` / `_comb0_VGA` / `_pipe1_VGA`）を含む全 24 構成に対応しています。
+※ `sweep` 全 24 構成は `summary.csv` を破壊せず、`mode` と `strategy` が一致する計測済み行を自動スキップして再開できます。特定構成だけを上書き再計測したい場合は `hw\fpga\run_sweep.bat search <構成名> explore` を実行してください（第 4 引数 `1` で全構成を強制再計測します）。
 
 ### 結果の確認
 
@@ -92,6 +96,26 @@ hw\fpga\build_bit.bat RV32IM_pipe1 build\tests\hex\smoke.hex 10
 * 出力先: `build\vivado_bit\<構成名>\<hexファイル名>.bit` および `build\vivado_bit\latest.bit`
 * 既定では毎回 **`Performance_Explore` (`-directive Explore` での `opt`/`place`/`phys_opt`/`route`)** を使用して高品質なビットストリームを生成します(Vivado Standard/BASIC ライセンスでの Incremental 制限 `[Vivado 12-29181]` を回避するため既定 OFF)．
 * 有償ライセンス環境等で Incremental Implementation を使う場合は，第 4 引数 `1` を指定して `build_bit.tcl` を実行すると基準チェックポイント (`routed_ref_div<CLK_DIV>.dcp`) を利用できます．
+
+### 評価用 `.hex` 一式 (`build\eval_hex\`) と一括ビットストリーム生成
+
+`origin/feat/rayqc` (`aa832a4`) のコンパイラでビルドした評価用 `.hex` 17本を `build\eval_hex\` に配置しています（実機 VGA 表示＋UART 出力の両立版 `zbb_isect_O3_vga.hex` は `build\programs\raytracer\main_ar_vga.hex` にもコピー済み）。
+
+```bat
+:: まず高速に実機計測・VGA表示確認ができる Accel + VGA の 10 本を生成 (既存 .bit はスキップ)
+hw\fpga\build_all_bits.bat fast
+
+:: 最適化比較 16 本 / 乗算比較 10 本 / VGA 3 本を個別に回す場合
+hw\fpga\build_all_bits.bat vga
+hw\fpga\build_all_bits.bat opt
+hw\fpga\build_all_bits.bat mul
+
+:: 全 29 本を一括生成 (第2引数=1 で強制再ビルド、第3引数で CLK_DIV 指定)
+hw\fpga\build_all_bits.bat all
+```
+
+* 進捗・成否ログ: `build\vivado_bit\build_all_status.log`
+* 実測値記入テンプレート: [cycles_template.csv](cycles_template.csv)（計測した行を残して `tools/eval_table.py --cycles ...` へ渡します）
 
 ---
 
