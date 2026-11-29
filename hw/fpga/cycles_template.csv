@@ -1,5 +1,5 @@
 label,opt,hw_config,cycles,instret
-O0_base,-O0,RV32IM_pipe1,,
+O0_base,-O0,RV32IM_pipe1,644836934547,462554374172
 O1_base,-O1,RV32IM_pipe1,,
 O2_base,-O2,RV32IM_pipe1,,
 O3_base,-O3,RV32IM_pipe1,,
@@ -15,8 +15,8 @@ O0_isect,-O0,RV32IM_Zbb_C0_Accel_pipe1,16506824990,11419389700
 O1_isect,-O1,RV32IM_Zbb_C0_Accel_pipe1,12967356196,8652639463
 O2_isect,-O2,RV32IM_Zbb_C0_Accel_pipe1,6094882705,3756462948
 O3_isect,-O3,RV32IM_Zbb_C0_Accel_pipe1,5126748023,3262706358
-O3_base_comb1,-O3,RV32IM_comb1,,
-O3_base_comb0,-O3,RV32IM_comb0,,
+O3_base_comb1,-O3,RV32IM_comb1,234627024413,183569173751
+O3_base_comb0,-O3,RV32IM_comb0,220285041423,183569173751
 O3_zbb_comb1,-O3,RV32IM_Zbb_comb1,,
 O3_zbb_comb0,-O3,RV32IM_Zbb_comb0,,
 O3_math_comb1,-O3,RV32IM_Zbb_C0_comb1,,
