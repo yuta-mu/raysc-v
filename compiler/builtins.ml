@@ -114,148 +114,134 @@ fn __qmul(a: q16, b: q16) -> q16 {
     lo = __hw_binop("mul", a, b);
     lo = __hw_binop("srl", lo, 16);
     hi = __hw_binop("mulh", a, b);
-    hi = __hw_binop("sll", hi, 16);
-    return __hw_binop("or", lo, hi);
+    hi = hi << 16;
+    return lo | hi;
 }
 
 fn sqrt(a: q16) -> q16 {
     let raw: i32;
-    let rem: i32;
-    let root: i32;
-    let i: i32;
-    let bits: i32;
-    let trial: i32;
+    let hi: i32;
+    let lo: i32;
+    let res: i32;
+    let bit: i32;
+    let cand: i32;
+    let sq_lo: i32;
+    let sq_hi: i32;
 
     raw = __any(a);
     if (raw <= 0) { return 0.0; }
 
-    rem = 0;
-    root = 0;
-    i = 23;
-    while (i >= 0) {
-        bits = 0;
-        if (i >= 8) {
-            bits = __hw_binop("srl", raw, (i - 8) << 1) & 3;
+    hi = raw >> 16;
+    lo = raw << 16;
+    res = 0;
+
+    if (hi == 0) {
+        bit = 0x00008000;
+        while (bit != 0) {
+            cand = res | bit;
+            sq_lo = cand * cand;
+            if (__hw_binop("geu", lo, sq_lo)) {
+                res = cand;
+            }
+            bit = __hw_binop("srl", bit, 1);
         }
-        rem = (rem << 2) | bits;
-        trial = (root << 2) | 1;
-        if (__hw_binop("geu", rem, trial)) {
-            rem = rem - trial;
-            root = (root << 1) | 1;
-        } else {
-            root = root << 1;
-        }
-        i = i - 1;
+        return __any(res);
     }
-    return __any(root);
+
+    if (__hw_binop("srl", hi, 8) == 0) {
+        bit = 0x00080000;
+    } else {
+        bit = 0x00800000;
+    }
+
+    while (bit != 0) {
+        cand = res | bit;
+        sq_lo = cand * cand;
+        sq_hi = __hw_binop("mulh", cand, cand);
+        if (sq_hi < hi || (sq_hi == hi && __hw_binop("geu", lo, sq_lo))) {
+            res = cand;
+        }
+        bit = __hw_binop("srl", bit, 1);
+    }
+    return __any(res);
 }
 
 fn rsqrt(a: q16) -> q16 {
     let raw: i32;
-    let r: i32;
-    let q_hi: i32;
-    let i: i32;
-    let q_lo: i32;
-    let j: i32;
-    let rem: i32;
-    let root: i32;
-    let k: i32;
-    let bits: i32;
-    let trial: i32;
+    let bit: i32;
+    let res: i32;
+    let limit: i32;
+    let cand: i32;
+    let sq_lo: i32;
+    let sq_hi: i32;
+    let p_mid_lo: i32;
+    let p_hi: i32;
+    let mid: i32;
+    let carry: i32;
+    let top: i32;
 
     raw = __any(a);
     if (raw <= 0) { return 0.0; }
-    if (raw == 1) { return __any(0x01000000); } // sqrt(2^48) = 2^24
 
-    // Step 1: 48bit 商 quotient = floor(2^48 / raw) を (q_hi: 上位16bit, q_lo: 下位32bit) に計算
-    r = 1;
-    q_hi = 0;
-    i = 15;
-    while (i >= 0) {
-        r = r << 1;
-        if (__hw_binop("geu", r, raw)) {
-            r = r - raw;
-            q_hi = q_hi | (1 << i);
-        }
-        i = i - 1;
-    }
-
-    q_lo = 0;
-    j = 31;
-    while (j >= 0) {
-        r = r << 1;
-        if (__hw_binop("geu", r, raw)) {
-            r = r - raw;
-            q_lo = q_lo | (1 << j);
-        }
-        j = j - 1;
-    }
-
-    // Step 2: 48bit 値 (q_hi, q_lo) のビット単位開平法 (24回)
-    rem = 0;
-    root = 0;
-    k = 23;
-    while (k >= 0) {
-        bits = 0;
-        if (k >= 16) {
-            bits = __hw_binop("srl", q_hi, (k - 16) << 1) & 3;
+    if (__hw_binop("srl", raw, 16) != 0) {
+        bit = 0x00010000;
+    } else {
+        if (__hw_binop("srl", raw, 8) != 0) {
+            bit = 0x00100000;
         } else {
-            bits = __hw_binop("srl", q_lo, k << 1) & 3;
+            bit = 0x01000000;
         }
-        rem = (rem << 2) | bits;
-        trial = (root << 2) | 1;
-        if (__hw_binop("geu", rem, trial)) {
-            rem = rem - trial;
-            root = (root << 1) | 1;
-        } else {
-            root = root << 1;
-        }
-        k = k - 1;
     }
-    return __any(root);
+
+    res = 0;
+    limit = 0x00010000;
+
+    while (bit != 0) {
+        cand = res | bit;
+        sq_lo = cand * cand;
+        sq_hi = __hw_binop("mulhu", cand, cand);
+        p_mid_lo = __hw_binop("mulhu", sq_lo, raw);
+        p_hi = __hw_binop("mulhu", sq_hi, raw);
+        mid = sq_hi * raw + p_mid_lo;
+        carry = __hw_binop("ltu", mid, p_mid_lo);
+        top = p_hi + carry;
+
+        if (top == 0) {
+            if (__hw_binop("ltu", mid, limit)) {
+                res = cand;
+            } else {
+                if (mid == limit && (sq_lo * raw) == 0) {
+                    res = cand;
+                }
+            }
+        }
+        bit = __hw_binop("srl", bit, 1);
+    }
+    return __any(res);
 }
 
 fn rcp(a: q16) -> q16 {
     let raw: i32;
-    let neg: i32;
     let u: i32;
-    let r: i32;
     let q: i32;
-    let i: i32;
 
     raw = __any(a);
     if (raw == 0) { return __any(0x7FFFFFFF); }
-    if (raw == 0x80000000) { return __any(-2); }
 
-    neg = 0;
-    u = raw;
-    if (u < 0) {
-        u = -u;
-        neg = 1;
+    if (raw < 0) {
+        u = -raw;
+        if (__hw_binop("geu", 2, u)) {
+            return __any(0x80000000);
+        }
+        q = __hw_binop("divu", -1, u);
+        return __any(q ^ -1);
     }
-    // |a| <= 2 の場合は 32bit 符号付き整数で表現可能な範囲を超えるため飽和
-    if (u <= 2) {
-        if (neg != 0) { return __any(0x80000000); }
+
+    if (__hw_binop("geu", 2, raw)) {
         return __any(0x7FFFFFFF);
     }
-
-    r = 1;
-    q = 0;
-    i = 31;
-    while (i >= 0) {
-        r = r << 1;
-        if (__hw_binop("geu", r, u)) {
-            r = r - u;
-            q = q | (1 << i);
-        }
-        i = i - 1;
-    }
-
-    if (neg != 0) { 
-        if (r != 0) { q = q + 1; }
-        return __any(-q);
-    }
-    return __any(q);
+    q = __hw_binop("divu", -raw, raw);
+    return __any(q + 1);
 }
 
 // Im_zbb -> Im
@@ -289,17 +275,18 @@ fn xnor(a: i32, b: i32) -> i32 {
 }
 
 fn clz(x: i32) -> i32 {
-    let count: i32;
-    let mask: i32;
+    let n: i32;
+    let y: i32;
 
     if (x == 0) { return 32; }
-    count = 0;
-    mask = 0x80000000;
-    while ((x & mask) == 0) {
-        count = count + 1;
-        mask = __hw_binop("srl", mask, 1);
-    }
-    return count;
+    n = 0;
+    y = x;
+    if (__hw_binop("srl", y, 16) == 0) { n = n + 16; y = y << 16; }
+    if (__hw_binop("srl", y, 24) == 0) { n = n + 8;  y = y << 8;  }
+    if (__hw_binop("srl", y, 28) == 0) { n = n + 4;  y = y << 4;  }
+    if (__hw_binop("srl", y, 30) == 0) { n = n + 2;  y = y << 2;  }
+    if (y >= 0) { n = n + 1; }
+    return n;
 }
 
 fn qclz(x: q16) -> i32 {
@@ -323,9 +310,15 @@ fn __mul(a: i32, b: i32) -> i32 {
     let multiplier: i32;
     let multiplicand: i32;
 
+    if (__hw_binop("ltu", a, b)) {
+        multiplier = a;
+        multiplicand = b;
+    } else {
+        multiplier = b;
+        multiplicand = a;
+    }
+
     res = 0;
-    multiplier = b;
-    multiplicand = a;
     while (multiplier != 0) {
         if ((multiplier & 1) != 0) {
             res = res + multiplicand;
@@ -350,12 +343,23 @@ fn __mulhu(a: i32, b: i32) -> i32 {
     let mid2: i32;
     let carry2: i32;
 
-    a_lo = a & 0xFFFF;
     a_hi = __hw_binop("srl", a, 16);
-    b_lo = b & 0xFFFF;
     b_hi = __hw_binop("srl", b, 16);
+    if (a_hi == 0 && b_hi == 0) { return 0; }
 
+    a_lo = a & 0xFFFF;
+    b_lo = b & 0xFFFF;
     p0 = __mul(a_lo, b_lo);
+
+    if (a_hi == 0) {
+        p1 = __mul(a_lo, b_hi);
+        return __hw_binop("srl", p1 + __hw_binop("srl", p0, 16), 16);
+    }
+    if (b_hi == 0) {
+        p2 = __mul(a_hi, b_lo);
+        return __hw_binop("srl", p2 + __hw_binop("srl", p0, 16), 16);
+    }
+
     p1 = __mul(a_lo, b_hi);
     p2 = __mul(a_hi, b_lo);
     p3 = __mul(a_hi, b_hi);
@@ -381,24 +385,34 @@ fn __mulh(a: i32, b: i32) -> i32 {
 }
 
 fn __udiv_rem(n: i32, d: i32, is_rem: i32) -> i32 {
+    let shift: i32;
+    let d_shifted: i32;
+    let bit: i32;
     let q: i32;
     let r: i32;
-    let i: i32;
 
     if (d == 0) {
         if (is_rem != 0) { return n; } else { return -1; }
     }
+    if (__hw_binop("ltu", n, d)) {
+        if (is_rem != 0) { return n; } else { return 0; }
+    }
+    if (n == d) {
+        if (is_rem != 0) { return 0; } else { return 1; }
+    }
+
+    shift = clz(d) - clz(n);
+    d_shifted = d << shift;
+    bit = 1 << shift;
     q = 0;
-    r = 0;
-    i = 31;
-    while (i >= 0) {
-        r = r << 1;
-        r = r | (__hw_binop("srl", n, i) & 1);
-        if (__hw_binop("geu", r, d)) {
-            r = r - d;
-            q = q | (1 << i);
+    r = n;
+    while (bit != 0 && r != 0) {
+        if (__hw_binop("geu", r, d_shifted)) {
+            r = r - d_shifted;
+            q = q | bit;
         }
-        i = i - 1;
+        d_shifted = __hw_binop("srl", d_shifted, 1);
+        bit = __hw_binop("srl", bit, 1);
     }
     if (is_rem != 0) { return r; } else { return q; }
 }
