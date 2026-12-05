@@ -60,6 +60,7 @@ let subst_uses f (i : instr) : instr =
   | Bin (op, d, a, b) -> Bin (op, d, f a, f b)
   | Un (op, d, a) -> Un (op, d, f a)
   | Load (d, r, a, o) -> Load (d, r, f a, o)
+  | LoadB (d, r, a, o) -> LoadB (d, r, f a, o)
   | Store (id, a, o, s) -> Store (id, f a, o, f s)
   | Call (rs, n, args) -> Call (rs, n, List.map f args)
   | Consumer (op, a) -> Consumer (op, f a)
