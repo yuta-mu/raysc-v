@@ -54,7 +54,7 @@ type instr =
   (*関数呼び出し*)
   | Call  of vreg list * string * vreg list    (*戻り値を入れる仮想レジスタのリスト,関数名,引数の仮想レジスタ*)
   (*volatile:消去・並べ替え禁止。他の命令もこの前後を越えて動かさない
-    print("...") は translate で const(1文字1ワード、末尾 0)と LoadB / Bprint のループに分解する*)
+    print("...") は translate で strs (1 文字 1 バイト、末尾 0) と LoadB / Bprint のループに分解する*)
   | Consumer of cons * vreg
   | Supplier of supp * vreg
   | AccelSetSphere of vreg * vreg * vreg * vreg * vreg * vreg * vreg
