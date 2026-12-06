@@ -49,7 +49,7 @@ let lower_accel_instr (t : target) (i : instr) : instr list =
 
 (* Zbb 拡張命令の変換 *)
 let lower_zbb_instr (t : target) (i : instr) : instr list =
-  if t.march == Im_zbb then [i]
+  if t.march = Im_zbb then [i]
   else
     (* ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
     match i with
