@@ -203,13 +203,11 @@ let imm_bin fr op a b =
         (match remat b with
          | Some k when fits5 k -> Some (inst, a, k)
          | _ -> None)
-    | Lt | Ltu ->
- (* | Slt | Sltu | Lt | Ltu -> : Slt / Sltu を追加したらここを変更する *)
+    | Slt | Sltu | Lt | Ltu ->
         let inst = match op with
-          | Lt -> "slti" | Ltu -> "sltiu" | _ -> assert false
-       (* | Slt | Lt -> "slti"
+          | Slt | Lt -> "slti"
           | Sltu | Ltu -> "sltiu"
-          | _ -> assert false : Slt / Sltu を追加したらここを変更する *)
+          | _ -> assert false
         in
         (match remat b with
          | Some k when fits12 k -> Some (inst, a, k)
@@ -255,6 +253,8 @@ let emit_instr fr (i : instr) =
             | Sll -> p "sll %s, %s, %s\n" rd ra rb
             | Srl -> p "srl %s, %s, %s\n" rd ra rb
             | Sra -> p "sra %s, %s, %s\n" rd ra rb
+            | Slt -> p "slt %s, %s, %s\n" rd ra rb
+            | Sltu -> p "sltu %s, %s, %s\n" rd ra rb
             | Eq  -> p "sub %s, %s, %s\nsltiu %s, %s, 1\n" rd ra rb rd rd   (*差が0なら1*)
             | Ne  -> p "sub %s, %s, %s\nsltu %s, x0, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
             | Lt  -> p "slt %s, %s, %s\n" rd ra rb

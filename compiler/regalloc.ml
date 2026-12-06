@@ -180,8 +180,7 @@ let imm_consts (f : func) sites =
           bad a; allow fits_sub12 b
       | Bin ((Sll | Srl | Sra), _, a, b) ->
           bad a; allow fits5 b
-      | Bin ((Lt | Ltu), _, a, b) when not fused_branch ->
-   (* | Bin ((Slt | Sltu | Lt | Ltu), _, a, b) when not fused_branch -> : Slt / Sltu を追加したらここを変更する *)
+      | Bin ((Slt | Sltu | Lt | Ltu), _, a, b) when not fused_branch ->
           bad a; allow fits12 b
       | _ -> List.iter bad (uses i)) b.body;
     List.iter bad (term_uses b.term)) f.blocks;
