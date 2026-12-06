@@ -128,7 +128,7 @@ type loc =
   | Remat of int32       (* 定数:使うたびに li で作り直す *)
 
 let callee_regs = ["s0"; "s1"; "s2"; "s3"; "s4"; "s5"; "s6"; "s7"; "s8"; "s9"; "s10"; "s11"]
-let caller_regs = ["t4"; "t5"; "a2"; "a3"; "a4"; "a5"; "a6"; "a7"]
+let caller_regs = ["t2"; "t3"; "t4"; "t5"; "a2"; "a3"; "a4"; "a5"; "a6"; "a7"]
 
 (* 定数 0 のみで定義される vreg. emitter が zero を使うのでレジスタもスロットも要らない *)
 let zero_consts (f : func) sites =
@@ -198,7 +198,7 @@ let allocate ?(reserved = []) ?(imm = false) (f : func) =
   let callee = List.filter (fun r -> not (List.mem r reserved)) callee_regs in
   (* a2〜a7 は、引数・戻り値の受けわたしと重ならないときだけ使う *)
   let use_a = not has_call && f.params = [] && not big_ret in
-  let caller = if use_a then caller_regs else ["t4"; "t5"] in
+  let caller = if use_a then caller_regs else ["t2"; "t3"; "t4"; "t5"] in
   let is_callee r = List.mem r callee in
   let cross it = crosses calls it in
   let usable it r = not (cross it) || is_callee r in
