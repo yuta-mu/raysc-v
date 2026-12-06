@@ -611,9 +611,11 @@ let emit_program ?(regalloc = false) ?(opt3 = false) ?(runtime_asm = "") (p : pr
     Printf.bprintf buf "\n%s\n" runtime_asm
   end;
   (*定数データ*)
-  if p.consts <> [] then begin
+  if p.consts <> [] || p.strs <> [] then begin
     Printf.bprintf buf "\n.section .rodata\n";
-    Printf.bprintf buf ".p2align 2\n";
+    Printf.bprintf buf ".p2align 2\n"
+  end;
+  if p.consts <> [] then begin
     List.iter (fun (name, words) ->
       Printf.bprintf buf ".globl %s\n" name;
       Printf.bprintf buf "%s:\n" name;
@@ -621,7 +623,6 @@ let emit_program ?(regalloc = false) ?(opt3 = false) ?(runtime_asm = "") (p : pr
   end;
   (*print の文字列:1 文字 1 バイト、末尾 0(ワードの const の後ろに置くので、const の 4 バイト境界はずれない)*)
   if p.strs <> [] then begin
-    if p.consts = [] then Printf.bprintf buf "\n.section .rodata\n";
     List.iter (fun (name, str) ->
       Printf.bprintf buf ".globl %s\n" name;
       Printf.bprintf buf "%s:\n" name;
