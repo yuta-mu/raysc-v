@@ -150,6 +150,15 @@ let shift_amount_consts (f : func) sites =
     List.iter bad (term_uses b.term)) f.blocks;
   ok
 
+(* 定数 0 のみで定義される vreg. emitter が zero を使うのでレジスタもスロットも要らない *)
+let zero_consts (f : func) sites =
+  let ok = Hashtbl.create 64 in
+  Hashtbl.iter (fun v l ->
+    match l with
+    | [Const (_, 0l)] when not (List.mem v f.params) -> Hashtbl.replace ok v 0l
+    | _ -> ()) sites;
+  ok
+
 (*reserved:旗に使うので割り当てないsレジスタ
    返り値:(vreg -> 置き場所, スロットの数, 使ったsレジスタ)*)
 let allocate ?(reserved = []) ?(imm_shift = false) ~accel_off ~zbb (f : func) =
@@ -167,7 +176,8 @@ let allocate ?(reserved = []) ?(imm_shift = false) ~accel_off ~zbb (f : func) =
   let is_callee r = List.mem r callee in
   let cross it = crosses calls it in
   let usable it r = not (cross it) || is_callee r in
-  let imm = if imm_shift then shift_amount_consts f sites else Hashtbl.create 1 in
+  let imm = if imm_shift then shift_amount_consts f sites else Hashtbl.create 64 in
+  Hashtbl.iter (fun v n -> Hashtbl.replace imm v n) (zero_consts f sites);
   let ivs = List.sort (fun a b -> compare (a.start, a.stop) (b.start, b.stop))
               (Hashtbl.fold (fun v it acc -> if Hashtbl.mem imm v then acc else it :: acc) tbl []) in
   let assign = Hashtbl.create 256 in              (* vreg -> レジスタ名 *)

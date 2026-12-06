@@ -149,6 +149,7 @@ let src fr tmp v =
   match fr.loc v with
   | Regalloc.Reg r -> r
   | Regalloc.Slot n -> load tmp (slot fr n); tmp
+  | Regalloc.Remat 0l -> "zero"
   | Regalloc.Remat k -> Printf.bprintf buf "li %s, %ld\n" tmp k; tmp
 
 let dst fr tmp v =
