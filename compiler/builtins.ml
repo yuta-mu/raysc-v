@@ -73,6 +73,8 @@ let hw_binops : (string * Ir.binop) list = [
   ("sll",    Sll);
   ("srl",    Srl);
   ("sra",    Sra);
+  ("slt",    Slt);
+  ("sltu",   Sltu);
   ("eq",     Eq);
   ("ne",     Ne);
   ("lt",     Lt);
@@ -1342,16 +1344,16 @@ jalr x0, ra, 0
 __rcp:
 beqz a0, .L_rcp_max
 mv a1, a0
-mv t1, a0
-bgez t1, .L_rcp_chk_sat
-neg t1, t1
+mv a2, a0
+bgez a2, .L_rcp_chk_sat
+neg a2, a2
 .L_rcp_chk_sat:
 li t0, 2
-bgeu t0, t1, .L_rcp_sat
+bgeu t0, a2, .L_rcp_sat
 mv a7, ra
-mv a0, t1
+mv a0, a2
 jal ra, __clz
-sll t6, t1, a0
+sll t6, a2, a0
 lui t2, 0x80000
 beq t6, t2, .L_rcp_pow2
 li t2, 1
