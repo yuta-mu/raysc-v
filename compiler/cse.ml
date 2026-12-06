@@ -35,8 +35,6 @@ let operands = function
   | KUn (_, a) | KLoad (_, a, _) | KLoadB (_, a, _) -> [a]
   | KAddrLocal _ | KAddrGlobal _ -> []
 
-let is_local_load = function KLoad (Local _, _, _) | KLoadB (Local _, _, _) -> true | _ -> false
-
 let cse_block (b : block) : block =
   let table : (key, vreg) Hashtbl.t = Hashtbl.create 32 in
   let drop p =                                  (* 条件 p に合う行を表から消す *)
