@@ -14,7 +14,7 @@ type frame = {
   saved : string list;           (* 割り当てで使ったので、入口でしまい出口でもどす s レジスタ *)
   slot_base : int;               (* スロットが始まる場所(sp からの距離) *)
   loc : vreg -> Regalloc.loc;    (* vreg の置き場所 *)
-  imm : bool;                    (* 定数のシフト量をslli/srai の即値にする *)
+  imm : bool;                    (* 定数との演算を即値命令にする (-O3) *)
 }
 
 (* 呼び出し時に必要なスタック引数・戻り値領域の大きさ(バイト) *)
@@ -66,7 +66,7 @@ let make_frame_ra ?(imm = false) (f : func) =
   let out_bytes = outgoing_bytes f in
   let rec go nb =
     let reserved = List.init nb (fun k -> Printf.sprintf "s%d" (k + 1)) in
-    let (locs, nslots, used) = Regalloc.allocate ~reserved ~imm_shift:imm f in
+    let (locs, nslots, used) = Regalloc.allocate ~reserved ~imm:imm f in
     let size = out_bytes + 4 * nb + 4 * List.length used + 4 * nslots + array_bytes f + 4 in
     let need = bases_for size in
     if need <= nb then (nb, locs, nslots, used) else go need
@@ -144,6 +144,7 @@ let src fr tmp v =
   match fr.loc v with
   | Regalloc.Reg r -> r
   | Regalloc.Slot n -> load tmp (slot fr n); tmp
+  | Regalloc.Remat 0l -> "zero"
   | Regalloc.Remat k -> Printf.bprintf buf "li %s, %ld\n" tmp k; tmp
 
 let dst fr tmp v =
@@ -172,6 +173,49 @@ let to_vreg fr r v =
 let mmio_marks = ref false
 let mmio_mark () = if !mmio_marks then Printf.bprintf buf "# mmio\n"
 
+(* 12bit / 5bit 即値命令にできるなら Some (命令名, レジスタ側 vreg, 即値) *)
+let imm_bin fr op a b =
+  if not fr.imm then None
+  else
+    let remat v = match fr.loc v with Regalloc.Remat k -> Some k | _ -> None in
+    let fits12 k = Int32.compare k (-2048l) >= 0 && Int32.compare k 2047l <= 0 in
+    let fits_sub12 k = Int32.compare k (-2047l) >= 0 && Int32.compare k 2048l <= 0 in
+    let fits5 k = Int32.compare k 0l >= 0 && Int32.compare k 31l <= 0 in
+    match op with
+    | Add | Xor | Or | And ->
+        let inst = match op with
+          | Add -> "addi" | Xor -> "xori" | Or -> "ori" | And -> "andi"
+          | _ -> assert false
+        in
+        (match remat b, remat a with
+         | Some k, _ when fits12 k -> Some (inst, a, k)
+         | _, Some k when fits12 k -> Some (inst, b, k)
+         | _ -> None)
+    | Sub ->
+        (match remat b with
+         | Some k when fits_sub12 k -> Some ("addi", a, Int32.neg k)
+         | _ -> None)
+    | Sll | Srl | Sra ->
+        let inst = match op with
+          | Sll -> "slli" | Srl -> "srli" | Sra -> "srai"
+          | _ -> assert false
+        in
+        (match remat b with
+         | Some k when fits5 k -> Some (inst, a, k)
+         | _ -> None)
+    | Lt | Ltu ->
+ (* | Slt | Sltu | Lt | Ltu -> : Slt / Sltu を追加したらここを変更する *)
+        let inst = match op with
+          | Lt -> "slti" | Ltu -> "sltiu" | _ -> assert false
+       (* | Slt | Lt -> "slti"
+          | Sltu | Ltu -> "sltiu"
+          | _ -> assert false : Slt / Sltu を追加したらここを変更する *)
+        in
+        (match remat b with
+         | Some k when fits12 k -> Some (inst, a, k)
+         | _ -> None)
+    | _ -> None
+
 (*命令*)
 let emit_instr fr (i : instr) =
   let src = src fr and dst = dst fr and fin = fin fr
@@ -190,61 +234,54 @@ let emit_instr fr (i : instr) =
        | _ ->
            let ra = src "t0" a in
            to_vreg ra d)
-  | Bin ((Sll | Srl | Sra) as op, d, a, b)
-    when fr.imm && (match fr.loc b with Regalloc.Remat k -> 0l <= k && k <= 31l | _ -> false) ->
-      (* シフト量が定数:slli / srli / srai の即値にする(-O3) *)
-      let inst = match op with
-        | Sll -> "slli"
-        | Srl -> "srli"
-        | Sra -> "srai"
-        | _ -> failwith "Fatal error"
-      in
-      let k = match fr.loc b with Regalloc.Remat k -> k | _ -> assert false in
-      let ra = src "t0" a in
-      let rd = dst "t0" d in
-      Printf.bprintf buf "%s %s, %s, %ld\n" inst rd ra k;
-      fin "t0" d
   | Bin (op, d, a, b) ->
-      let ra = src "t0" a in
-      let rb = src "t1" b in
-      let rd = dst "t0" d in
-      let p fmt = Printf.bprintf buf fmt in
-      (match op with
-       | Add -> p "add %s, %s, %s\n" rd ra rb
-       | Sub -> p "sub %s, %s, %s\n" rd ra rb
-       | Xor -> p "xor %s, %s, %s\n" rd ra rb
-       | Or  -> p "or %s, %s, %s\n" rd ra rb
-       | And -> p "and %s, %s, %s\n" rd ra rb
-       | Sll -> p "sll %s, %s, %s\n" rd ra rb
-       | Srl -> p "srl %s, %s, %s\n" rd ra rb
-       | Sra -> p "sra %s, %s, %s\n" rd ra rb
-       | Eq  -> p "sub %s, %s, %s\nsltiu %s, %s, 1\n" rd ra rb rd rd   (*差が0なら1*)
-       | Ne  -> p "sub %s, %s, %s\nsltu %s, x0, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
-       | Lt  -> p "slt %s, %s, %s\n" rd ra rb
-       | Le  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
-       | Gt  -> p "slt %s, %s, %s\n" rd rb ra
-       | Ge  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd   (*a >= b は !(a < b)*)
-       | Ltu -> p "sltu %s, %s, %s\n" rd ra rb
-       | Leu -> p "sltu %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
-       | Gtu -> p "sltu %s, %s, %s\n" rd rb ra
-       | Geu -> p "sltu %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd   (*a >= b は !(a < b)*)
-       | Mul -> p "mul %s, %s, %s\n" rd ra rb
-       | Mulh -> p "mulh %s, %s, %s\n" rd ra rb
-       | Mulhsu -> p "mulhsu %s, %s, %s\n" rd ra rb
-       | Mulhu -> p "mulhu %s, %s, %s\n" rd ra rb
-       | Div -> p "div %s, %s, %s\n" rd ra rb
-       | Divu -> p "divu %s, %s, %s\n" rd ra rb
-       | Rem -> p "rem %s, %s, %s\n" rd ra rb
-       | Remu -> p "remu %s, %s, %s\n" rd ra rb
-       | Andn -> p "andn %s, %s, %s\n" rd ra rb
-       | Orn -> p "orn %s, %s, %s\n" rd ra rb
-       | Xnor -> p "xnor %s, %s, %s\n" rd ra rb
-       | Max -> p "max %s, %s, %s\n" rd ra rb
-       | Maxu -> p "maxu %s, %s, %s\n" rd ra rb
-       | Min -> p "min %s, %s, %s\n" rd ra rb
-       | Minu -> p "minu %s, %s, %s\n" rd ra rb
-       | QMul -> p "qmul %s, %s, %s\n" rd ra rb);
-      fin "t0" d
+      (match imm_bin fr op a b with
+       | Some (inst, a', k) ->
+           let ra = src "t0" a' in
+           let rd = dst "t0" d in
+           Printf.bprintf buf "%s %s, %s, %ld\n" inst rd ra k;
+           fin "t0" d
+       | None ->
+           let ra = src "t0" a in
+           let rb = src "t1" b in
+           let rd = dst "t0" d in
+           let p fmt = Printf.bprintf buf fmt in
+           (match op with
+            | Add -> p "add %s, %s, %s\n" rd ra rb
+            | Sub -> p "sub %s, %s, %s\n" rd ra rb
+            | Xor -> p "xor %s, %s, %s\n" rd ra rb
+            | Or  -> p "or %s, %s, %s\n" rd ra rb
+            | And -> p "and %s, %s, %s\n" rd ra rb
+            | Sll -> p "sll %s, %s, %s\n" rd ra rb
+            | Srl -> p "srl %s, %s, %s\n" rd ra rb
+            | Sra -> p "sra %s, %s, %s\n" rd ra rb
+            | Eq  -> p "sub %s, %s, %s\nsltiu %s, %s, 1\n" rd ra rb rd rd   (*差が0なら1*)
+            | Ne  -> p "sub %s, %s, %s\nsltu %s, x0, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
+            | Lt  -> p "slt %s, %s, %s\n" rd ra rb
+            | Le  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
+            | Gt  -> p "slt %s, %s, %s\n" rd rb ra
+            | Ge  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd   (*a >= b は !(a < b)*)
+            | Ltu -> p "sltu %s, %s, %s\n" rd ra rb
+            | Leu -> p "sltu %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
+            | Gtu -> p "sltu %s, %s, %s\n" rd rb ra
+            | Geu -> p "sltu %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd   (*a >= b は !(a < b)*)
+            | Mul -> p "mul %s, %s, %s\n" rd ra rb
+            | Mulh -> p "mulh %s, %s, %s\n" rd ra rb
+            | Mulhsu -> p "mulhsu %s, %s, %s\n" rd ra rb
+            | Mulhu -> p "mulhu %s, %s, %s\n" rd ra rb
+            | Div -> p "div %s, %s, %s\n" rd ra rb
+            | Divu -> p "divu %s, %s, %s\n" rd ra rb
+            | Rem -> p "rem %s, %s, %s\n" rd ra rb
+            | Remu -> p "remu %s, %s, %s\n" rd ra rb
+            | Andn -> p "andn %s, %s, %s\n" rd ra rb
+            | Orn -> p "orn %s, %s, %s\n" rd ra rb
+            | Xnor -> p "xnor %s, %s, %s\n" rd ra rb
+            | Max -> p "max %s, %s, %s\n" rd ra rb
+            | Maxu -> p "maxu %s, %s, %s\n" rd ra rb
+            | Min -> p "min %s, %s, %s\n" rd ra rb
+            | Minu -> p "minu %s, %s, %s\n" rd ra rb
+            | QMul -> p "qmul %s, %s, %s\n" rd ra rb);
+           fin "t0" d)
   | Un (op, d, a) ->
       let ra = src "t0" a in
       let rd = dst "t0" d in

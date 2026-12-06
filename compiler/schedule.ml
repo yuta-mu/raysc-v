@@ -49,10 +49,10 @@ let parse (line : string) : insn option =
                |> List.concat_map (fun t ->
                     String.split_on_char '(' t |> List.concat_map (String.split_on_char ')'))
                |> List.map String.trim |> List.filter (fun t -> t <> "") in
-    let rs = List.filter (fun t -> is_reg t && t <> "zero") toks in
-    let first = match toks with t :: _ when is_reg t -> [t] | _ -> [] in
-    let first_def = List.filter (fun r -> r <> "x0" && r <> "zero") first in
-    let rest_regs = match toks with t :: tl when is_reg t -> List.filter is_reg tl | tl -> List.filter is_reg tl in
+    let is_rw_reg t = is_reg t && t <> "zero" in
+    let rs = List.filter is_rw_reg toks in
+    let first_def = match toks with t :: _ when is_rw_reg t -> [t] | _ -> [] in
+    let rest_regs = match toks with t :: tl when is_reg t -> List.filter is_rw_reg tl | tl -> List.filter is_rw_reg tl in
     let mk kind defs uses = Some { text = line; defs; uses; kind } in
     if op = "sb" || List.mem op ordered then mk Barrier [] []
       (* sb は bprint(UART)専用、qseed / qrand / qrands は乱数の状態を持つ:前後の命令も越えさせない *)

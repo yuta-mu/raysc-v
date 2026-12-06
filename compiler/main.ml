@@ -84,15 +84,27 @@ let () =
   let do_fold = !fold_flag || !opt_level >= 1 in
   let do_regalloc = !regalloc_flag || !opt_level >= 2 in
   let do_o3 = !opt_level >= 3 in 
-  let ir = if do_inline then 
-             (*どこからも来ないブロック(Ret [])を展開の前に消す*)
-             Inline.run { ir with Ir.funcs = List.map Dce.remove_unreachable ir.Ir.funcs }
-           else ir
-         in
-  let ir = if do_fold then Fold.run ir else ir in       (* 見えた定数を畳みこみ *)
-  let ir = if do_o3 then Strength.run ir else ir in     (* mul → shift *)
-  let ir = if do_o3 then Fold.run (Cse.run ir) else ir in       (* 同じ計算をコピーにして、Fold で置きかえる *)
-  let ir = if do_inline || do_fold then Dce.run ir else ir in   (* 使われなくなったものを消す *)
+  let merge_all ir =
+    { ir with Ir.funcs = List.map Inline.merge_blocks ir.Ir.funcs }
+  in
+  let opt_once ir =
+    let ir = if do_fold then Fold.run ir else ir in
+    let ir = if do_o3 then Strength.run ir else ir in
+    let ir = if do_o3 then Fold.run ir else ir in
+    let ir = if do_o3 then Cse.run ir else ir in
+    let ir = if do_o3 then Fold.run ir else ir in
+    let ir = if do_inline || do_fold || do_o3 then Dce.run ir else ir in
+    if do_inline || do_fold || do_o3 then merge_all ir else ir
+  in
+  let ir =
+    if do_inline then
+      let ir = if do_fold then Fold.run ir else ir in
+      (* どこからも来ないブロック(Ret [])を展開の前に消す *)
+      Inline.run { ir with Ir.funcs = List.map Dce.remove_unreachable ir.Ir.funcs }
+    else ir
+  in
+  let ir = opt_once ir in
+  let ir = if do_o3 then opt_once ir else ir in
 
   if !dump_ir then Ir.dump_program stdout ir;   (* --dump-ir のときは IR を表示 *)
 
