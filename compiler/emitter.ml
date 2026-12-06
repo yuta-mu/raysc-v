@@ -600,7 +600,7 @@ let emit_program ?(regalloc = false) ?(opt3 = false) ?(runtime_asm = "") (p : pr
   if opt3 then begin
     let s = Buffer.contents buf in
     Buffer.clear buf;
-    Buffer.add_string buf (relax (Schedule.run s))
+    Buffer.add_string buf (Schedule.run s)
   end;
   (*遠すぎる条件分岐を直す*)
   (let s = Buffer.contents buf in
