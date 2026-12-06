@@ -120,7 +120,8 @@ let () =
     try Lower.run target ir with
     | Failure msg -> prerr_endline msg; exit 1
   in
-  let ir = if do_inline then Inline.run ~prune:true ir else ir in
+  let ir = if do_inline then Inline.run ~prune:true ir
+           else Dce.remove_unused_funcs ir in
   let ir = opt_once ir in
   let ir = if do_o3 then opt_once ir else ir in
 

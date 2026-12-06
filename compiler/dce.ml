@@ -54,5 +54,25 @@ let rec remove_dead (f : func) : func =
   let (f2, changed) = remove_dead_once f in
   if changed then remove_dead f2 else f2
 
+(* main から呼び出しで辿れない関数を消す *)
+let remove_unused_funcs (p : program) : program =
+  let funcs = Hashtbl.create 16 in
+  List.iter (fun f -> Hashtbl.replace funcs f.name f) p.funcs;
+  let reached = Hashtbl.create 16 in
+  let rec visit name =
+    if not (Hashtbl.mem reached name) then begin
+      Hashtbl.replace reached name ();
+      match Hashtbl.find_opt funcs name with
+      | Some f ->
+          List.iter (fun b ->
+            List.iter (function
+              | Call (_, callee, _) -> visit callee
+              | _ -> ()) b.body) f.blocks
+      | None -> ()
+    end
+  in
+  visit "main";
+  { p with funcs = List.filter (fun f -> Hashtbl.mem reached f.name) p.funcs }
+
 let run (p : program) : program =
   { p with funcs = List.map (fun f -> remove_dead (remove_unreachable f)) p.funcs }
