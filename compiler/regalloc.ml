@@ -132,24 +132,6 @@ type loc =
 let callee_regs = ["s0"; "s1"; "s2"; "s3"; "s4"; "s5"; "s6"; "s7"; "s8"; "s9"; "s10"; "s11"]
 let caller_regs = ["t4"; "t5"; "a2"; "a3"; "a4"; "a5"; "a6"; "a7"]
 
-(*シフト量にしか使われない定数のvreg(0〜31)。
-   emitterがslli/sraiの即値にするので、レジスタもスロットも要らない*)
-let shift_amount_consts (f : func) sites =
-  let ok = Hashtbl.create 64 in
-  Hashtbl.iter (fun v l ->
-    match l with
-    | [Const (_, n)] when Int32.compare n 0l >= 0 && Int32.compare n 31l <= 0
-                          && not (List.mem v f.params) -> Hashtbl.replace ok v n
-    | _ -> ()) sites;
-  let bad v = Hashtbl.remove ok v in
-  List.iter (fun b ->
-    List.iter (fun i ->
-      match i with
-      | Bin ((Shl | Sra), _, a, _) -> bad a (*シフト量(2つ目)としての使い方だけ許す*)
-      | _ -> List.iter bad (uses i)) b.body;
-    List.iter bad (term_uses b.term)) f.blocks;
-  ok
-
 (* 定数 0 のみで定義される vreg. emitter が zero を使うのでレジスタもスロットも要らない *)
 let zero_consts (f : func) sites =
   let ok = Hashtbl.create 64 in
@@ -159,9 +141,60 @@ let zero_consts (f : func) sites =
     | _ -> ()) sites;
   ok
 
+(* 即値命令 (addi/xori/ori/andi/slli/srli/srai/slti/sltiu) または zero レジスタにしか使われない定数の vreg.
+   レジスタもスロットも割り当てず Remat にする *)
+let imm_consts (f : func) sites =
+  let ok = Hashtbl.create 64 in
+  Hashtbl.iter (fun v l ->
+    match l with
+    | [Const (_, n)] when not (List.mem v f.params) -> Hashtbl.replace ok v n
+    | _ -> ()) sites;
+  let bad v =
+    match Hashtbl.find_opt ok v with
+    | Some 0l -> ()   (* 0 は常に zero レジスタ化するので除外しない *)
+    | Some _ -> Hashtbl.remove ok v
+    | None -> ()
+  in
+  let allow pred v =
+    match Hashtbl.find_opt ok v with
+    | Some 0l -> ()
+    | Some n when pred n -> ()
+    | Some _ -> Hashtbl.remove ok v
+    | None -> ()
+  in
+  let fits12 n = Int32.compare n (-2048l) >= 0 && Int32.compare n 2047l <= 0 in
+  let fits_sub12 n = Int32.compare n (-2047l) >= 0 && Int32.compare n 2048l <= 0 in
+  let fits5 n = Int32.compare n 0l >= 0 && Int32.compare n 31l <= 0 in
+  List.iter (fun b ->
+    let last_idx = List.length b.body - 1 in
+    List.iteri (fun idx i ->
+      (* 比較分岐融合される末尾の比較は blt/bltu になるため, 非 0 定数はレジスタ保持を許す *)
+      let fused_branch =
+        idx = last_idx &&
+        match b.term, i with
+        | Branch (c, _, _), Bin (Lt, d, _, _) -> d = c
+     (* | Branch (c, _, _), Bin ((Lt | Ltu), d, _, _) -> d = c : refactor/rayqc-opts とのマージ時はここを変更する *)
+        | _ -> false
+      in
+      match i with
+      | Bin ((Add | Xor | Or | And), _, a, b) ->
+          allow fits12 a; allow fits12 b
+      | Bin (Sub, _, a, b) ->
+          bad a; allow fits_sub12 b
+      | Bin ((Shl | Sra), _, a, b) ->
+   (* | Bin ((Sll | Srl | Sra), _, a, b) -> : refactor/rayqc-opts とのマージ時はここを変更する *)
+          bad a; allow fits5 b
+      | Bin (Lt, _, a, b) when not fused_branch ->
+   (* | Bin ((Lt | Ltu), _, a, b) when not fused_branch -> : refactor/rayqc-opts とのマージ時はここを変更する *)
+   (* | Bin ((Slt | Sltu | Lt | Ltu), _, a, b) when not fused_branch -> : Slt / Sltu を追加したらここを変更する *)
+          bad a; allow fits12 b
+      | _ -> List.iter bad (uses i)) b.body;
+    List.iter bad (term_uses b.term)) f.blocks;
+  ok
+
 (*reserved:旗に使うので割り当てないsレジスタ
    返り値:(vreg -> 置き場所, スロットの数, 使ったsレジスタ)*)
-let allocate ?(reserved = []) ?(imm_shift = false) ~accel_off ~zbb (f : func) =
+let allocate ?(reserved = []) ?(imm = false) ~accel_off ~zbb (f : func) =
   let (tbl, ranges) = build_intervals f in
   let calls = call_points ~accel_off ~zbb f ranges in
   let sites = def_sites f in
@@ -176,8 +209,7 @@ let allocate ?(reserved = []) ?(imm_shift = false) ~accel_off ~zbb (f : func) =
   let is_callee r = List.mem r callee in
   let cross it = crosses calls it in
   let usable it r = not (cross it) || is_callee r in
-  let imm = if imm_shift then shift_amount_consts f sites else Hashtbl.create 64 in
-  Hashtbl.iter (fun v n -> Hashtbl.replace imm v n) (zero_consts f sites);
+  let imm = if imm then imm_consts f sites else zero_consts f sites in
   let ivs = List.sort (fun a b -> compare (a.start, a.stop) (b.start, b.stop))
               (Hashtbl.fold (fun v it acc -> if Hashtbl.mem imm v then acc else it :: acc) tbl []) in
   let assign = Hashtbl.create 256 in              (* vreg -> レジスタ名 *)
