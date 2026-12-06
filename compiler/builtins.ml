@@ -857,8 +857,17 @@ fn __remu(a: i32, b: i32) -> i32 {
 
 (* アセンブリ版の標準ライブラリ *)
 let runtime_math_to_im_zbb = {|
-.globl __q16_sqrt
-__q16_sqrt:
+.globl __qmul
+__qmul:
+mul t0, a0, a1
+mulh a0, a0, a1
+srli t0, t0, 16
+slli a0, a0, 16
+or a0, a0, t0
+jalr x0, ra, 0
+
+.globl __sqrt
+__sqrt:
 blez a0, .L_sqrt_zero
 clz t0, a0
 srli t0, t0, 1
@@ -898,8 +907,8 @@ jalr x0, ra, 0
 li a0, 0
 jalr x0, ra, 0
 
-.globl __q16_rsqrt
-__q16_rsqrt:
+.globl __rsqrt
+__rsqrt:
 blez a0, .L_rsqrt_zero
 clz t0, a0
 addi t0, t0, 17
@@ -937,8 +946,8 @@ j .L_rsqrt_next
 li a0, 0
 jalr x0, ra, 0
 
-.globl __q16_rcp
-__q16_rcp:
+.globl __rcp
+__rcp:
 beqz a0, .L_rcp_max
 bltz a0, .L_rcp_neg
 li t0, 2
@@ -964,8 +973,17 @@ jalr x0, ra, 0
 |}
 
 let runtime_math_to_im = {|
-.globl __q16_sqrt
-__q16_sqrt:
+.globl __qmul
+__qmul:
+mul t0, a0, a1
+mulh a0, a0, a1
+srli t0, t0, 16
+slli a0, a0, 16
+or a0, a0, t0
+jalr x0, ra, 0
+
+.globl __sqrt
+__sqrt:
 blez a0, .L_sqrt_zero
 srai a1, a0, 16
 slli t6, a0, 16
@@ -1005,8 +1023,8 @@ jalr x0, ra, 0
 li a0, 0
 jalr x0, ra, 0
 
-.globl __q16_rsqrt
-__q16_rsqrt:
+.globl __rsqrt
+__rsqrt:
 blez a0, .L_rsqrt_zero
 srli t0, a0, 16
 lui t1, 0x10
@@ -1047,8 +1065,8 @@ j .L_rsqrt_next
 li a0, 0
 jalr x0, ra, 0
 
-.globl __q16_rcp
-__q16_rcp:
+.globl __rcp
+__rcp:
 beqz a0, .L_rcp_max
 bltz a0, .L_rcp_neg
 li t0, 2
@@ -1070,6 +1088,306 @@ jalr x0, ra, 0
 lui a0, 0x80000
 addi a0, a0, -1
 .L_rcp_ret:
+jalr x0, ra, 0
+|}
+
+let runtime_math_to_i = {|
+.globl __qmul
+__qmul:
+beqz a0, .L_qmul_zero
+beqz a1, .L_qmul_zero
+mv a7, ra
+li a2, 0
+bgez a0, .L_qmul_abs_b
+neg a0, a0
+xori a2, a2, 1
+.L_qmul_abs_b:
+bgez a1, .L_qmul_split
+neg a1, a1
+xori a2, a2, 1
+.L_qmul_split:
+srli t5, a0, 16
+slli t4, a0, 16
+srli t4, t4, 16
+srli a4, a1, 16
+slli a3, a1, 16
+srli a3, a3, 16
+li t6, 0
+li a5, 0
+beqz t4, .L_qmul_hl
+beqz a3, .L_qmul_lh
+mv a0, t4
+mv a1, a3
+jal ra, __mul
+mv t6, a0
+srli a5, a0, 16
+.L_qmul_hl:
+beqz t5, .L_qmul_lh
+beqz a3, .L_qmul_lh
+mv a0, t5
+mv a1, a3
+jal ra, __mul
+add a5, a5, a0
+.L_qmul_lh:
+beqz t4, .L_qmul_hh
+beqz a4, .L_qmul_hh
+mv a0, t4
+mv a1, a4
+jal ra, __mul
+add a5, a5, a0
+.L_qmul_hh:
+beqz t5, .L_qmul_sign
+beqz a4, .L_qmul_sign
+mv a0, t5
+mv a1, a4
+jal ra, __mul
+slli a0, a0, 16
+add a5, a5, a0
+.L_qmul_sign:
+beqz a2, .L_qmul_pos
+slli t0, t6, 16
+beqz t0, .L_qmul_neg_exact
+not a0, a5
+jalr x0, a7, 0
+.L_qmul_neg_exact:
+neg a0, a5
+jalr x0, a7, 0
+.L_qmul_pos:
+mv a0, a5
+jalr x0, a7, 0
+.L_qmul_zero:
+li a0, 0
+jalr x0, ra, 0
+
+.globl __sqrt
+__sqrt:
+blez a0, .L_sqrt_zero
+mv a7, ra
+mv a1, a0
+jal ra, __clz
+andi t2, a0, 30
+sll t5, a1, t2
+srli t4, t5, 30
+addi t4, t4, -1
+li t1, 1
+slli t5, t5, 2
+srli t2, a0, 1
+li t0, 15
+sub t0, t0, t2
+beqz t0, .L_sqrt_p2
+.L_sqrt_p1:
+srli t2, t5, 30
+slli t4, t4, 2
+or t4, t4, t2
+slli t5, t5, 2
+slli t1, t1, 1
+slli t3, t1, 1
+ori t3, t3, 1
+blt t4, t3, .L_sqrt_p1_next
+sub t4, t4, t3
+ori t1, t1, 1
+.L_sqrt_p1_next:
+addi t0, t0, -1
+bnez t0, .L_sqrt_p1
+.L_sqrt_p2:
+li t0, 8
+.L_sqrt_p2_loop:
+slli t4, t4, 2
+slli t1, t1, 1
+slli t3, t1, 1
+ori t3, t3, 1
+blt t4, t3, .L_sqrt_p2_next
+sub t4, t4, t3
+ori t1, t1, 1
+.L_sqrt_p2_next:
+addi t0, t0, -1
+bnez t0, .L_sqrt_p2_loop
+mv a0, t1
+jalr x0, a7, 0
+.L_sqrt_zero:
+li a0, 0
+jalr x0, ra, 0
+
+.globl __rsqrt
+__rsqrt:
+blez a0, .L_rsqrt_zero
+li t0, 1
+beq a0, t0, .L_rsqrt_one
+mv a7, ra
+mv a1, a0
+jal ra, __clz
+sll t6, a1, a0
+lui t2, 0x80000
+beq t6, t2, .L_rsqrt_pow2
+li t2, 32
+sub t2, t2, a0
+li t6, 1
+sll t6, t6, t2
+sub t6, t6, a1
+li t2, 15
+bgt a0, t2, .L_rsqrt_48
+addi t2, a0, 16
+li t4, 1
+sll t4, t4, t2
+srli t0, t4, 1
+.L_rsqrt_div32:
+slli t6, t6, 1
+bltu t6, a1, .L_rsqrt_div32_next
+sub t6, t6, a1
+or t4, t4, t0
+.L_rsqrt_div32_next:
+srli t0, t0, 1
+bnez t0, .L_rsqrt_div32
+li t0, 31
+sub t0, t0, t2
+andi t0, t0, 30
+sll t5, t4, t0
+srli t4, t5, 30
+addi t4, t4, -1
+li t1, 1
+slli t5, t5, 2
+srli t0, t2, 1
+.L_rsqrt_sq_loop:
+srli t2, t5, 30
+slli t4, t4, 2
+or t4, t4, t2
+slli t5, t5, 2
+slli t1, t1, 1
+slli t3, t1, 1
+ori t3, t3, 1
+blt t4, t3, .L_rsqrt_sq_next
+sub t4, t4, t3
+ori t1, t1, 1
+.L_rsqrt_sq_next:
+addi t0, t0, -1
+bnez t0, .L_rsqrt_sq_loop
+mv a0, t1
+jalr x0, a7, 0
+.L_rsqrt_48:
+addi t2, a0, -16
+li t5, 1
+sll t5, t5, t2
+srli t0, t5, 1
+beqz t0, .L_rsqrt_div48_lo
+.L_rsqrt_div48_hi:
+slli t6, t6, 1
+bltu t6, a1, .L_rsqrt_div48_hi_next
+sub t6, t6, a1
+or t5, t5, t0
+.L_rsqrt_div48_hi_next:
+srli t0, t0, 1
+bnez t0, .L_rsqrt_div48_hi
+.L_rsqrt_div48_lo:
+li a2, 0
+lui t0, 0x80000
+.L_rsqrt_div48_lo_loop:
+slli t6, t6, 1
+bltu t6, a1, .L_rsqrt_div48_lo_next
+sub t6, t6, a1
+or a2, a2, t0
+.L_rsqrt_div48_lo_next:
+srli t0, t0, 1
+bnez t0, .L_rsqrt_div48_lo_loop
+li t0, 31
+sub t0, t0, t2
+andi t0, t0, 30
+sll t5, t5, t0
+srli t4, t5, 30
+addi t4, t4, -1
+li t1, 1
+slli t5, t5, 2
+srli t0, t2, 1
+beqz t0, .L_rsqrt_sq48_lo
+.L_rsqrt_sq48_hi:
+srli t2, t5, 30
+slli t4, t4, 2
+or t4, t4, t2
+slli t5, t5, 2
+slli t1, t1, 1
+slli t3, t1, 1
+ori t3, t3, 1
+blt t4, t3, .L_rsqrt_sq48_hi_next
+sub t4, t4, t3
+ori t1, t1, 1
+.L_rsqrt_sq48_hi_next:
+addi t0, t0, -1
+bnez t0, .L_rsqrt_sq48_hi
+.L_rsqrt_sq48_lo:
+mv t5, a2
+li t0, 16
+j .L_rsqrt_sq_loop
+.L_rsqrt_pow2:
+andi t0, a0, 1
+beqz t0, .L_rsqrt_pow2_even
+addi t0, a0, 17
+srli t0, t0, 1
+li a0, 1
+sll a0, a0, t0
+jalr x0, a7, 0
+.L_rsqrt_pow2_even:
+srli t0, a0, 1
+li t2, 15
+sub t0, t2, t0
+li a0, 0x00B504F3
+srl a0, a0, t0
+jalr x0, a7, 0
+.L_rsqrt_one:
+lui a0, 0x1000
+jalr x0, ra, 0
+.L_rsqrt_zero:
+li a0, 0
+jalr x0, ra, 0
+
+.globl __rcp
+__rcp:
+beqz a0, .L_rcp_max
+mv a1, a0
+mv t1, a0
+bgez t1, .L_rcp_chk_sat
+neg t1, t1
+.L_rcp_chk_sat:
+li t0, 2
+bgeu t0, t1, .L_rcp_sat
+mv a7, ra
+mv a0, t1
+jal ra, __clz
+sll t6, t1, a0
+lui t2, 0x80000
+beq t6, t2, .L_rcp_pow2
+li t2, 1
+sll t1, t2, a0
+neg t4, t6
+srli t6, t6, 1
+srli t0, t1, 1
+.L_rcp_loop:
+blt t4, t6, .L_rcp_next
+sub t4, t4, t6
+or t1, t1, t0
+.L_rcp_next:
+srli t6, t6, 1
+srli t0, t0, 1
+bnez t0, .L_rcp_loop
+bgez a1, .L_rcp_pos
+not a0, t1
+jalr x0, a7, 0
+.L_rcp_pos:
+mv a0, t1
+jalr x0, a7, 0
+.L_rcp_pow2:
+addi t0, a0, 1
+li a0, 1
+sll a0, a0, t0
+bgez a1, .L_rcp_pow2_ret
+neg a0, a0
+.L_rcp_pow2_ret:
+jalr x0, a7, 0
+.L_rcp_sat:
+bgez a1, .L_rcp_max
+lui a0, 0x80000
+jalr x0, ra, 0
+.L_rcp_max:
+lui a0, 0x80000
+addi a0, a0, -1
 jalr x0, ra, 0
 |}
 
@@ -1167,4 +1485,201 @@ jalr x0, ra, 0
 |}
 
 let runtime_im_to_i = {|
+.globl __mul
+__mul:
+bltu a0, a1, .L_mul_init
+mv t0, a1
+mv a1, a0
+j .L_mul_start
+.L_mul_init:
+mv t0, a0
+.L_mul_start:
+li a0, 0
+beqz t0, .L_mul_ret
+.L_mul_loop:
+andi t1, t0, 1
+beqz t1, .L_mul_skip
+add a0, a0, a1
+.L_mul_skip:
+slli a1, a1, 1
+srli t0, t0, 1
+bnez t0, .L_mul_loop
+.L_mul_ret:
+jalr x0, ra, 0
+
+.globl __mulhu
+__mulhu:
+srli t3, a0, 16
+srli t5, a1, 16
+or t0, t3, t5
+bnez t0, .L_mulhu_work
+li a0, 0
+jalr x0, ra, 0
+.L_mulhu_work:
+mv a6, ra
+slli t2, a0, 16
+srli t2, t2, 16
+slli t4, a1, 16
+srli t4, t4, 16
+mv a0, t2
+mv a1, t4
+jal ra, __mul
+srli t6, a0, 16
+beqz t3, .L_mulhu_ahi0
+beqz t5, .L_mulhu_bhi0
+mv a0, t2
+mv a1, t5
+jal ra, __mul
+mv a2, a0
+mv a0, t3
+mv a1, t4
+jal ra, __mul
+mv a3, a0
+mv a0, t3
+mv a1, t5
+jal ra, __mul
+add t6, a2, t6
+sltu t0, t6, a2
+add t1, t6, a3
+sltu t6, t1, t6
+add t0, t0, t6
+slli t0, t0, 16
+srli t1, t1, 16
+add a0, a0, t1
+add a0, a0, t0
+jalr x0, a6, 0
+.L_mulhu_ahi0:
+mv a0, t2
+mv a1, t5
+jal ra, __mul
+add a0, a0, t6
+srli a0, a0, 16
+jalr x0, a6, 0
+.L_mulhu_bhi0:
+mv a0, t3
+mv a1, t4
+jal ra, __mul
+add a0, a0, t6
+srli a0, a0, 16
+jalr x0, a6, 0
+
+.globl __mulh
+__mulh:
+mv a7, ra
+mv a4, a0
+mv a5, a1
+jal ra, __mulhu
+bgez a4, .L_mulh_chk_b
+sub a0, a0, a5
+.L_mulh_chk_b:
+bgez a5, .L_mulh_ret
+sub a0, a0, a4
+.L_mulh_ret:
+jalr x0, a7, 0
+
+.globl __mulhsu
+__mulhsu:
+mv a7, ra
+mv a4, a0
+mv a5, a1
+jal ra, __mulhu
+bgez a4, .L_mulhsu_ret
+sub a0, a0, a5
+.L_mulhsu_ret:
+jalr x0, a7, 0
+
+.L_udiv_rem:
+beqz a1, .L_udiv_zero
+bltu a0, a1, .L_udiv_lt
+beq a0, a1, .L_udiv_eq
+mv a6, ra
+mv a2, a0
+mv a3, a1
+jal ra, __clz
+mv t2, a0
+mv a0, a3
+jal ra, __clz
+sub t0, a0, t2
+sll t1, a3, t0
+li t2, 1
+sll t2, t2, t0
+li a0, 0
+mv a1, a2
+.L_udiv_loop:
+bltu a1, t1, .L_udiv_next
+sub a1, a1, t1
+or a0, a0, t2
+beqz a1, .L_udiv_done
+.L_udiv_next:
+srli t1, t1, 1
+srli t2, t2, 1
+bnez t2, .L_udiv_loop
+.L_udiv_done:
+jalr x0, a6, 0
+.L_udiv_zero:
+mv a1, a0
+li a0, -1
+jalr x0, ra, 0
+.L_udiv_lt:
+mv a1, a0
+li a0, 0
+jalr x0, ra, 0
+.L_udiv_eq:
+li a0, 1
+li a1, 0
+jalr x0, ra, 0
+
+.globl __divu
+__divu:
+j .L_udiv_rem
+
+.globl __remu
+__remu:
+mv a7, ra
+jal ra, .L_udiv_rem
+mv a0, a1
+jalr x0, a7, 0
+
+.globl __div
+__div:
+beqz a1, .L_div_zero
+mv a7, ra
+li a4, 0
+bgez a0, .L_div_b
+neg a0, a0
+xori a4, a4, 1
+.L_div_b:
+bgez a1, .L_div_call
+neg a1, a1
+xori a4, a4, 1
+.L_div_call:
+jal ra, .L_udiv_rem
+beqz a4, .L_div_ret
+neg a0, a0
+.L_div_ret:
+jalr x0, a7, 0
+.L_div_zero:
+li a0, -1
+jalr x0, ra, 0
+
+.globl __rem
+__rem:
+beqz a1, .L_rem_zero
+mv a7, ra
+li a4, 0
+bgez a0, .L_rem_b
+neg a0, a0
+li a4, 1
+.L_rem_b:
+bgez a1, .L_rem_call
+neg a1, a1
+.L_rem_call:
+jal ra, .L_udiv_rem
+mv a0, a1
+beqz a4, .L_rem_ret
+neg a0, a0
+.L_rem_ret:
+jalr x0, a7, 0
+.L_rem_zero:
+jalr x0, ra, 0
 |}

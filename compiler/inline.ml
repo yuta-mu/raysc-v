@@ -50,11 +50,12 @@ let max_label (f : func) = List.fold_left (fun m b -> max m b.label) 0 f.blocks
 let next_array (f : func) = List.fold_left (fun m (id, _) -> max m (id + 1)) 0 f.arrays
 
 (*callを1つ展開する*)
-(* body を「call の前」「call」「call の後」に分ける。call がなければ None *)
-let split_at_call body =
+(* body を「call の前」「call」「call の後」に分ける. funcs にない関数は飛ばす *)
+let split_at_call funcs body =
   let rec go acc = function
     | [] -> None
-    | Call (rs, name, args) :: rest -> Some (List.rev acc, rs, name, args, rest)
+    | Call (rs, name, args) :: rest when Hashtbl.mem funcs name ->
+        Some (List.rev acc, rs, name, args, rest)
     | i :: rest -> go (i :: acc) rest
   in
   go [] body
@@ -64,7 +65,7 @@ let inline_one funcs (f : func) : func option =
   let rec go seen = function
     | [] -> None
     | b :: rest ->
-        (match split_at_call b.body with
+        (match split_at_call funcs b.body with
          | None -> go (b :: seen) rest
          | Some (pre, rs, name, args, post) ->
              let g = Hashtbl.find funcs name in

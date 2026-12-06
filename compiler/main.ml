@@ -18,6 +18,7 @@ let () =
   let inline_flag = ref false in
   let fold_flag = ref false in
   let regalloc_flag = ref false in
+  let stdlib_mode = ref "" in
 
   let speclist = [
     ("-o", Arg.Set_string output_file, "Output assembly file (.s)");
@@ -31,6 +32,7 @@ let () =
     ("--inline", Arg.Set inline_flag, "Inline all function calls");
     ("--fold", Arg.Set fold_flag, "Constant folding / propagation");
     ("--regalloc", Arg.Set regalloc_flag, "Linear-scan register allocation");
+    ("--stdlib", Arg.Set_string stdlib_mode, "Standard library implementation (rq|asm)");
   ] in
 
   Arg.parse speclist (fun f -> input_file := f) "Usage: rayqc <input.rq> -o <output.s>";
@@ -55,16 +57,35 @@ let () =
     | _ -> prerr_endline ("Unknown target architecture: " ^ !march); exit 1
   in
   let target = { Lower.accel; march = mrc } in
+  let use_rq = match !stdlib_mode with
+    | "" -> !opt_level >= 3
+    | "rq" -> true
+    | "asm" -> false
+    | _ -> prerr_endline ("Unknown stdlib mode: " ^ !stdlib_mode); exit 1
+  in
 
   (* モードに合わせた標準ライブラリを構成 *)
-  let stdlib_source = (match accel, mrc with
-    | Lower.Off, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_i
-    | Lower.Off, Lower.Im -> Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_im
-    | Lower.Off, Lower.Im_zbb -> Builtins.stdlib_math_to_im_zbb
-    | _, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i
-    | _, Lower.Im -> Builtins.stdlib_im_zbb_to_i
-    | _, Lower.Im_zbb -> "") ^ Builtins.stdlib
+  let (stdlib_source, runtime_asm) =
+    if use_rq then
+      let rq = match accel, mrc with
+        | Lower.Off, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_i
+        | Lower.Off, Lower.Im -> Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_im
+        | Lower.Off, Lower.Im_zbb -> Builtins.stdlib_math_to_im_zbb
+        | _, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i
+        | _, Lower.Im -> Builtins.stdlib_im_zbb_to_i
+        | _, Lower.Im_zbb -> ""
+      in
+      (rq, "")
+    else
+      match accel, mrc with
+      | Lower.Off, Lower.I -> ("", Builtins.runtime_im_to_i ^ Builtins.runtime_im_zbb_to_i ^ Builtins.runtime_math_to_i)
+      | Lower.Off, Lower.Im -> ("", Builtins.runtime_im_zbb_to_i ^ Builtins.runtime_math_to_im)
+      | Lower.Off, Lower.Im_zbb -> ("", Builtins.runtime_math_to_im_zbb)
+      | _, Lower.I -> ("", Builtins.runtime_im_to_i ^ Builtins.runtime_im_zbb_to_i)
+      | _, Lower.Im -> ("", Builtins.runtime_im_zbb_to_i)
+      | _, Lower.Im_zbb -> ("", "")
   in
+  let stdlib_source = stdlib_source ^ Builtins.stdlib in
   (* 標準ライブラリとユーザーコードを別々にパース *)
   let stdlib_ast =
     parse_lexbuf "<stdlib>" (Lexing.from_string stdlib_source)
@@ -129,7 +150,7 @@ let () =
 
   (* コード生成 *)
   let asm =
-    try Emitter.emit_program ~regalloc:do_regalloc ~opt3:do_o3 ir with
+    try Emitter.emit_program ~regalloc:do_regalloc ~opt3:do_o3 ~runtime_asm ir with
     | Failure msg -> prerr_endline msg; exit 1    (* frame too large など *)
   in
   let out = open_out !output_file in

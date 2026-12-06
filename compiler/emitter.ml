@@ -589,7 +589,7 @@ let relax (text : string) : string =
   let lines = String.split_on_char '\n' text in
   String.concat "\n" (pass lines)
 
-let emit_program ?(regalloc = false) ?(opt3 = false) (p : program) : string =
+let emit_program ?(regalloc = false) ?(opt3 = false) ?(runtime_asm = "") (p : program) : string =
   Buffer.clear buf;
   mmio_marks := opt3;
   relax_count := 0;
@@ -606,16 +606,10 @@ let emit_program ?(regalloc = false) ?(opt3 = false) (p : program) : string =
   (let s = Buffer.contents buf in
    Buffer.clear buf;
    Buffer.add_string buf (relax s));                                                                                      
-  ();
-  (* perf/rayqc-builtins で変更予定
-  (match mrc with
-    | I -> (if md = Off then Buffer.add_string buf runtime_math_to_i;
-            Buffer.add_string buf runtime_m;
-            Buffer.add_string buf runtime_zbb)
-    | Im -> (if md = Off then Buffer.add_string buf runtime_math_to_m;
-            Buffer.add_string buf runtime_zbb)
-    | Im_zbb -> if md = Off then Buffer.add_string buf runtime_math_to_zbb);
-  *)
+  (* アセンブリ版の標準ライブラリを結合 (Schedule / relax の対象外) *)
+  if runtime_asm <> "" then begin
+    Printf.bprintf buf "\n%s\n" runtime_asm
+  end;
   (*定数データ*)
   if p.consts <> [] then begin
     Printf.bprintf buf "\n.section .rodata\n";
