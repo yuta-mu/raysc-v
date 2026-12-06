@@ -132,8 +132,11 @@ let merge_blocks (f : func) : func =
   { f with blocks = loop f.blocks }
 
 (*run*)
-let run (p : program) : program =
+let run ?(prune = true) (p : program) : program =
   let funcs = Hashtbl.create 16 in
   List.iter (fun f -> Hashtbl.replace funcs f.name f) p.funcs;
   let main = merge_blocks (inline_all funcs (Hashtbl.find funcs "main")) in
-  { p with funcs = [ main ] }
+  if prune then { p with funcs = [ main ] }
+  else
+    { p with funcs = List.map (fun f -> if f.name = "main" then main else f) p.funcs }
+

@@ -56,9 +56,18 @@ let () =
   in
   let target = { Lower.accel; march = mrc } in
 
+  (* モードに合わせた標準ライブラリを構成 *)
+  let stdlib_source = (match accel, mrc with
+    | Lower.Off, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_i
+    | Lower.Off, Lower.Im -> Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_im
+    | Lower.Off, Lower.Im_zbb -> Builtins.stdlib_math_to_im_zbb
+    | _, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i
+    | _, Lower.Im -> Builtins.stdlib_im_zbb_to_i
+    | _, Lower.Im_zbb -> "") ^ Builtins.stdlib
+  in
   (* 標準ライブラリとユーザーコードを別々にパース *)
   let stdlib_ast =
-    parse_lexbuf "<stdlib>" (Lexing.from_string Builtins.stdlib_source)
+    parse_lexbuf "<stdlib>" (Lexing.from_string stdlib_source)
   in
   let ch = open_in !input_file in
   let user_ast = parse_lexbuf !input_file (Lexing.from_channel ch) in
@@ -70,14 +79,10 @@ let () =
     | Semant.Error msg -> prerr_endline ("semantic error: " ^ msg); exit 1
   in
 
-  (* IR 生成 -> Lower -> 最適化 *)
+  (* IR 生成 *)
   let ir =
     try Translate.compile ctx with
     | Semant.Error msg -> prerr_endline ("semantic error: " ^ msg); exit 1
-  in
-  let ir =
-    try Lower.run target ir with
-    | Failure msg -> prerr_endline msg; exit 1
   in
 
   let do_inline = !inline_flag || !opt_level >= 1 in
@@ -100,9 +105,22 @@ let () =
     if do_inline then
       let ir = if do_fold then Fold.run ir else ir in
       (* どこからも来ないブロック(Ret [])を展開の前に消す *)
-      Inline.run { ir with Ir.funcs = List.map Dce.remove_unreachable ir.Ir.funcs }
+      Inline.run ~prune:false { ir with Ir.funcs = List.map Dce.remove_unreachable ir.Ir.funcs }
     else ir
   in
+
+  (* Lower 前に定数畳み込みと 2 の冪乗算のシフト化を行う *)
+  let ir = if do_fold then Fold.run ir else ir in
+  let ir = if do_o3 then Strength.run ir else ir in
+  let ir = if do_o3 then Fold.run ir else ir in
+  let ir = if do_inline || do_fold || do_o3 then merge_all (Dce.run ir) else ir in
+
+  (* Lower *)
+  let ir =
+    try Lower.run target ir with
+    | Failure msg -> prerr_endline msg; exit 1
+  in
+  let ir = if do_inline then Inline.run ~prune:true ir else ir in
   let ir = opt_once ir in
   let ir = if do_o3 then opt_once ir else ir in
 

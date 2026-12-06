@@ -21,59 +21,44 @@ let apply_pass (f : instr -> instr list) (p : program) : program =
   { p with funcs = List.map map_func p.funcs }
 
 (* Math / 乱数 / アクセラレータ命令 の変換 *)
-let lower_math_instr (t : target) (i : instr) : instr list =
-  match i with
+let lower_accel_instr (t : target) (i : instr) : instr list =
+  match i, t.accel with
   (* 変換できない命令のチェック *)
-  | AccelSetSphere _ when t.accel <> Isect ->
+  | AccelSetSphere _, (Off | Math | Rand) ->
       failwith "accel_set_sphere requires --accel=isect"
-  | AccelHit _ when t.accel <> Isect ->
+  | AccelHit _, (Off | Math | Rand) ->
       failwith "accel_hit requires --accel=isect"
-  | Supplier (AccelT, _) when t.accel <> Isect ->
+  | Supplier (AccelT, _), (Off | Math | Rand) ->
       failwith "accel_t requires --accel=isect"
-  | Consumer (Qseed, _) | Supplier ((Qrand | Qrands), _) when t.accel <> Isect && t.accel <> Rand ->
-      failwith "qseed/qrand/qrands require --accel=rand or --accel=isect"
+  | Consumer (Qseed, _), (Off | Math) ->
+      failwith "qseed requires --accel=rand or --accel=isect"
+  | Supplier ((Qrand | Qrands), _), (Off | Math) ->
+      failwith "qrand/qrands require --accel=rand or --accel=isect"
 
   (* Off : ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
-  | Bin (QMul, d, a, b) when t.accel = Off ->
+  | Bin (QMul, d, a, b), Off ->
       [Call ([d], "__qmul", [a; b])]
-  | Un (QSqrt, d, a) when t.accel = Off ->
-      [Call ([d], "sqrt", [a])]
-  | Un (QRsqrt, d, a) when t.accel = Off ->
-      [Call ([d], "rsqrt", [a])]
-  | Un (QRcp, d, a) when t.accel = Off ->
-      [Call ([d], "rcp", [a])]
-
-  (* Math / Rand / Isect : 標準ライブラリの関数呼び出しをハードウェア命令に変換 *)
-  | Call ([d], "sqrt", [a]) when t.accel <> Off ->
-      [Un (QSqrt, d, a)]
-  | Call ([d], "rsqrt", [a]) when t.accel <> Off ->
-      [Un (QRsqrt, d, a)]
-  | Call ([d], "rcp", [a]) when t.accel <> Off ->
-      [Un (QRcp, d, a)]
+  | Un (QSqrt, d, a),Off ->
+      [Call ([d], "__sqrt", [a])]
+  | Un (QRsqrt, d, a), Off ->
+      [Call ([d], "__rsqrt", [a])]
+  | Un (QRcp, d, a), Off ->
+      [Call ([d], "__rcp", [a])]
 
   | _ -> [i]
 
 (* Zbb 拡張命令の変換 *)
 let lower_zbb_instr (t : target) (i : instr) : instr list =
-  if t.march = Im_zbb then
-    (* 標準ライブラリの関数呼び出しをハードウェア命令に変換 *)
-    match i with
-    | Call ([d], ("min" | "qmin"), [a; b]) -> [Bin (Min, d, a, b)]
-    | Call ([d], ("max" | "qmax"), [a; b]) -> [Bin (Max, d, a, b)]
-    | Call ([d], "andn", [a; b])           -> [Bin (Andn, d, a, b)]
-    | Call ([d], "orn", [a; b])            -> [Bin (Orn, d, a, b)]
-    | Call ([d], "xnor", [a; b])           -> [Bin (Xnor, d, a, b)]
-    | Call ([d], ("clz" | "qclz"), [a])    -> [Un (Clz, d, a)]
-    | _ -> [i]
+  if t.march == Im_zbb then [i]
   else
     (* ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
     match i with
-    | Bin (Min, d, a, b)  -> [Call ([d], "min", [a; b])]
-    | Bin (Max, d, a, b)  -> [Call ([d], "max", [a; b])]
-    | Bin (Andn, d, a, b) -> [Call ([d], "andn", [a; b])]
-    | Bin (Orn, d, a, b)  -> [Call ([d], "orn", [a; b])]
-    | Bin (Xnor, d, a, b) -> [Call ([d], "xnor", [a; b])]
-    | Un (Clz, d, a)      -> [Call ([d], "clz", [a])]
+    | Bin (Min, d, a, b)  -> [Call ([d], "__min", [a; b])]
+    | Bin (Max, d, a, b)  -> [Call ([d], "__max", [a; b])]
+    | Bin (Andn, d, a, b) -> [Call ([d], "__andn", [a; b])]
+    | Bin (Orn, d, a, b)  -> [Call ([d], "__orn", [a; b])]
+    | Bin (Xnor, d, a, b) -> [Call ([d], "__xnor", [a; b])]
+    | Un (Clz, d, a)      -> [Call ([d], "__clz", [a])]
     | Bin ((Minu | Maxu), _, _, _) | Un ((Sext_b | Sext_h), _, _) ->
         failwith "minu/maxu/sext_b/sext_h require --march=rv32im_zbb"
     | _ -> [i]
@@ -94,7 +79,7 @@ let lower_m_instr (t : target) (i : instr) : instr list =
 
 (* プログラム全体の変換 *)
 let run (t : target) (p : program) : program =
-  let p1 = apply_pass (lower_math_instr t) p in
+  let p1 = apply_pass (lower_accel_instr t) p in
   let p2 = apply_pass (lower_zbb_instr t) p1 in
   let p3 = apply_pass (lower_m_instr t) p2 in
   p3
