@@ -866,7 +866,7 @@ mulh a0, a0, a1
 srli t0, t0, 16
 slli a0, a0, 16
 or a0, a0, t0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __sqrt
 __sqrt:
@@ -894,7 +894,7 @@ mv t1, t3
 srli t0, t0, 1
 bnez t0, .L_sqrt_loop
 mv a0, t1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_sqrt_small:
 or t3, t1, t0
 mul t4, t3, t3
@@ -904,10 +904,10 @@ mv t1, t3
 srli t0, t0, 1
 bnez t0, .L_sqrt_small
 mv a0, t1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_sqrt_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rsqrt
 __rsqrt:
@@ -937,7 +937,7 @@ mv a0, t3
 .L_rsqrt_next:
 srli t1, t1, 1
 bnez t1, .L_rsqrt_loop
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rsqrt_branch:
 bne t5, t2, .L_rsqrt_next
 bnez t6, .L_rsqrt_next
@@ -946,7 +946,7 @@ beqz t4, .L_rsqrt_store
 j .L_rsqrt_next
 .L_rsqrt_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rcp
 __rcp:
@@ -957,7 +957,7 @@ bgeu t0, a0, .L_rcp_max
 neg t1, a0
 divu a0, t1, a0
 addi a0, a0, 1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rcp_neg:
 neg t1, a0
 li t0, 2
@@ -966,12 +966,12 @@ bgeu t0, t1, .L_rcp_ret
 li a0, -1
 divu a0, a0, t1
 not a0, a0
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rcp_max:
 lui a0, 0x80000
 addi a0, a0, -1
 .L_rcp_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 |}
 
 let runtime_math_to_im = {|
@@ -982,7 +982,7 @@ mulh a0, a0, a1
 srli t0, t0, 16
 slli a0, a0, 16
 or a0, a0, t0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __sqrt
 __sqrt:
@@ -1008,7 +1008,7 @@ mv t1, t3
 srli t0, t0, 1
 bnez t0, .L_sqrt_loop
 mv a0, t1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_sqrt_small_init:
 li t0, 0x00008000
 .L_sqrt_small_loop:
@@ -1020,10 +1020,10 @@ mv t1, t3
 srli t0, t0, 1
 bnez t0, .L_sqrt_small_loop
 mv a0, t1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_sqrt_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rsqrt
 __rsqrt:
@@ -1056,7 +1056,7 @@ mv a0, t3
 .L_rsqrt_next:
 srli t1, t1, 1
 bnez t1, .L_rsqrt_loop
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rsqrt_branch:
 bne t5, t2, .L_rsqrt_next
 bnez t6, .L_rsqrt_next
@@ -1065,7 +1065,7 @@ beqz t4, .L_rsqrt_store
 j .L_rsqrt_next
 .L_rsqrt_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rcp
 __rcp:
@@ -1076,7 +1076,7 @@ bgeu t0, a0, .L_rcp_max
 neg t1, a0
 divu a0, t1, a0
 addi a0, a0, 1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rcp_neg:
 neg t1, a0
 li t0, 2
@@ -1085,12 +1085,12 @@ bgeu t0, t1, .L_rcp_ret
 li a0, -1
 divu a0, a0, t1
 not a0, a0
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rcp_max:
 lui a0, 0x80000
 addi a0, a0, -1
 .L_rcp_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 |}
 
 let runtime_math_to_i = {|
@@ -1150,16 +1150,16 @@ beqz a2, .L_qmul_pos
 slli t0, t6, 16
 beqz t0, .L_qmul_neg_exact
 not a0, a5
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_qmul_neg_exact:
 neg a0, a5
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_qmul_pos:
 mv a0, a5
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_qmul_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __sqrt
 __sqrt:
@@ -1205,10 +1205,10 @@ ori t1, t1, 1
 addi t0, t0, -1
 bnez t0, .L_sqrt_p2_loop
 mv a0, t1
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_sqrt_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rsqrt
 __rsqrt:
@@ -1264,7 +1264,7 @@ ori t1, t1, 1
 addi t0, t0, -1
 bnez t0, .L_rsqrt_sq_loop
 mv a0, t1
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rsqrt_48:
 addi t2, a0, -16
 li t5, 1
@@ -1325,20 +1325,20 @@ addi t0, a0, 17
 srli t0, t0, 1
 li a0, 1
 sll a0, a0, t0
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rsqrt_pow2_even:
 srli t0, a0, 1
 li t2, 15
 sub t0, t2, t0
 li a0, 0x00B504F3
 srl a0, a0, t0
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rsqrt_one:
 lui a0, 0x1000
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rsqrt_zero:
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rcp
 __rcp:
@@ -1371,10 +1371,10 @@ srli t0, t0, 1
 bnez t0, .L_rcp_loop
 bgez a1, .L_rcp_pos
 not a0, t1
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rcp_pos:
 mv a0, t1
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rcp_pow2:
 addi t0, a0, 1
 li a0, 1
@@ -1382,15 +1382,15 @@ sll a0, a0, t0
 bgez a1, .L_rcp_pow2_ret
 neg a0, a0
 .L_rcp_pow2_ret:
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rcp_sat:
 bgez a1, .L_rcp_max
 lui a0, 0x80000
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_rcp_max:
 lui a0, 0x80000
 addi a0, a0, -1
-jalr x0, ra, 0
+jalr zero, ra, 0
 |}
 
 let runtime_im_zbb_to_i = {|
@@ -1399,58 +1399,58 @@ __min:
 blt a0, a1, .L_min_ret
 mv a0, a1
 .L_min_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __max
 __max:
 bge a0, a1, .L_max_ret
 mv a0, a1
 .L_max_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __minu
 __minu:
 bltu a0, a1, .L_minu_ret
 mv a0, a1
 .L_minu_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __maxu
 __maxu:
 bgeu a0, a1, .L_maxu_ret
 mv a0, a1
 .L_maxu_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __andn
 __andn:
 not a1, a1
 and a0, a0, a1
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __orn
 __orn:
 not a1, a1
 or a0, a0, a1
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __xnor
 __xnor:
 xor a0, a0, a1
 not a0, a0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __sext_b
 __sext_b:
 slli a0, a0, 24
 srai a0, a0, 24
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __sext_h
 __sext_h:
 slli a0, a0, 16
 srai a0, a0, 16
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __clz
 __clz:
@@ -1480,10 +1480,10 @@ bltz a0, .L_clz_done
 addi t0, t0, 1
 .L_clz_done:
 mv a0, t0
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_clz_zero:
 li a0, 32
-jalr x0, ra, 0
+jalr zero, ra, 0
 |}
 
 let runtime_im_to_i = {|
@@ -1507,7 +1507,7 @@ slli a1, a1, 1
 srli t0, t0, 1
 bnez t0, .L_mul_loop
 .L_mul_ret:
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __mulhu
 __mulhu:
@@ -1516,7 +1516,7 @@ srli t5, a1, 16
 or t0, t3, t5
 bnez t0, .L_mulhu_work
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_mulhu_work:
 mv a6, ra
 slli t2, a0, 16
@@ -1549,21 +1549,21 @@ slli t0, t0, 16
 srli t1, t1, 16
 add a0, a0, t1
 add a0, a0, t0
-jalr x0, a6, 0
+jalr zero, a6, 0
 .L_mulhu_ahi0:
 mv a0, t2
 mv a1, t5
 jal ra, __mul
 add a0, a0, t6
 srli a0, a0, 16
-jalr x0, a6, 0
+jalr zero, a6, 0
 .L_mulhu_bhi0:
 mv a0, t3
 mv a1, t4
 jal ra, __mul
 add a0, a0, t6
 srli a0, a0, 16
-jalr x0, a6, 0
+jalr zero, a6, 0
 
 .globl __mulh
 __mulh:
@@ -1577,7 +1577,7 @@ sub a0, a0, a5
 bgez a5, .L_mulh_ret
 sub a0, a0, a4
 .L_mulh_ret:
-jalr x0, a7, 0
+jalr zero, a7, 0
 
 .globl __mulhsu
 __mulhsu:
@@ -1588,7 +1588,7 @@ jal ra, __mulhu
 bgez a4, .L_mulhsu_ret
 sub a0, a0, a5
 .L_mulhsu_ret:
-jalr x0, a7, 0
+jalr zero, a7, 0
 
 .L_udiv_rem:
 beqz a1, .L_udiv_zero
@@ -1617,19 +1617,19 @@ srli t1, t1, 1
 srli t2, t2, 1
 bnez t2, .L_udiv_loop
 .L_udiv_done:
-jalr x0, a6, 0
+jalr zero, a6, 0
 .L_udiv_zero:
 mv a1, a0
 li a0, -1
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_udiv_lt:
 mv a1, a0
 li a0, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 .L_udiv_eq:
 li a0, 1
 li a1, 0
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __divu
 __divu:
@@ -1640,7 +1640,7 @@ __remu:
 mv a7, ra
 jal ra, .L_udiv_rem
 mv a0, a1
-jalr x0, a7, 0
+jalr zero, a7, 0
 
 .globl __div
 __div:
@@ -1659,10 +1659,10 @@ jal ra, .L_udiv_rem
 beqz a4, .L_div_ret
 neg a0, a0
 .L_div_ret:
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_div_zero:
 li a0, -1
-jalr x0, ra, 0
+jalr zero, ra, 0
 
 .globl __rem
 __rem:
@@ -1681,7 +1681,7 @@ mv a0, a1
 beqz a4, .L_rem_ret
 neg a0, a0
 .L_rem_ret:
-jalr x0, a7, 0
+jalr zero, a7, 0
 .L_rem_zero:
-jalr x0, ra, 0
+jalr zero, ra, 0
 |}

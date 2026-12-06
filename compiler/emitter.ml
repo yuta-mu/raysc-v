@@ -256,7 +256,7 @@ let emit_instr fr (i : instr) =
             | Slt -> p "slt %s, %s, %s\n" rd ra rb
             | Sltu -> p "sltu %s, %s, %s\n" rd ra rb
             | Eq  -> p "sub %s, %s, %s\nsltiu %s, %s, 1\n" rd ra rb rd rd   (*差が0なら1*)
-            | Ne  -> p "sub %s, %s, %s\nsltu %s, x0, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
+            | Ne  -> p "sub %s, %s, %s\nsltu %s, zero, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
             | Lt  -> p "slt %s, %s, %s\n" rd ra rb
             | Le  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
             | Gt  -> p "slt %s, %s, %s\n" rd rb ra
@@ -287,7 +287,7 @@ let emit_instr fr (i : instr) =
       let rd = dst "t0" d in
       let p fmt = Printf.bprintf buf fmt in
       (match op with
-       | Neg -> p "sub %s, x0, %s\n" rd ra
+       | Neg -> p "sub %s, zero, %s\n" rd ra
        | Not -> p "xori %s, %s, 1\n" rd ra (*boolは0か1*)
        | Clz -> p "clz %s, %s\n" rd ra
        | Sext_b -> p "sext.b %s, %s\n" rd ra
@@ -339,7 +339,7 @@ let emit_instr fr (i : instr) =
       Printf.bprintf buf "sb %s, 0(t1)\n" ra    (* 下位 8 ビットを送る *)
   | Consumer (Qseed, a) ->
       let ra = src "t0" a in
-      Printf.bprintf buf "qseed x0, %s\n" ra
+      Printf.bprintf buf "qseed zero, %s\n" ra
   | Supplier (Cycles, d) ->
       mmio_mark ();
       Printf.bprintf buf "li t1, 0x20000000\n"; (* cycle_lo *)
@@ -356,11 +356,11 @@ let emit_instr fr (i : instr) =
       mmio_mark ()
   | Supplier (Qrand, d) ->
       let rd = dst "t0" d in
-      Printf.bprintf buf "qrand %s, x0\n" rd;
+      Printf.bprintf buf "qrand %s, zero\n" rd;
       fin "t0" d
   | Supplier (Qrands, d) ->
       let rd = dst "t0" d in
-      Printf.bprintf buf "qrands %s, x0\n" rd;
+      Printf.bprintf buf "qrands %s, zero\n" rd;
       fin "t0" d
   | AccelSetSphere (i, x, y, z, r, r2, m) ->
       mmio_mark ();
@@ -440,7 +440,7 @@ let emit_term ~next (f : func) fr (t : terminator) =
       List.iteri (fun k r ->
         load_from r "sp" (fr.out_bytes + 4 * k)) (saved_regs fr);
       move_sp fr.size;
-      Printf.bprintf buf "jalr x0, ra, 0\n"
+      Printf.bprintf buf "jalr zero, ra, 0\n"
 
 (* -O3:比較と分岐をまとめる
    ブロックの最後が c = a < b などの比較で、終端が Branch (c, ...)、
