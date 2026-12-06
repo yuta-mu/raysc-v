@@ -53,14 +53,16 @@ let lower_zbb_instr (t : target) (i : instr) : instr list =
   else
     (* ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
     match i with
-    | Bin (Min, d, a, b)  -> [Call ([d], "__min", [a; b])]
-    | Bin (Max, d, a, b)  -> [Call ([d], "__max", [a; b])]
     | Bin (Andn, d, a, b) -> [Call ([d], "__andn", [a; b])]
     | Bin (Orn, d, a, b)  -> [Call ([d], "__orn", [a; b])]
     | Bin (Xnor, d, a, b) -> [Call ([d], "__xnor", [a; b])]
+    | Bin (Max, d, a, b)  -> [Call ([d], "__max", [a; b])]
+    | Bin (Maxu, d, a, b) -> [Call ([d], "__maxu", [a; b])]
+    | Bin (Min, d, a, b)  -> [Call ([d], "__min", [a; b])]
+    | Bin (Minu, d, a, b) -> [Call ([d], "__minu", [a; b])]
     | Un (Clz, d, a)      -> [Call ([d], "__clz", [a])]
-    | Bin ((Minu | Maxu), _, _, _) | Un ((Sext_b | Sext_h), _, _) ->
-        failwith "minu/maxu/sext_b/sext_h require --march=rv32im_zbb"
+    | Un (Sext_b, d, a)   -> [Call ([d], "__sext_b", [a])]
+    | Un (Sext_h, d, a)   -> [Call ([d], "__sext_h", [a])]
     | _ -> [i]
 
 (* M 拡張命令の変換 *)
@@ -70,11 +72,12 @@ let lower_m_instr (t : target) (i : instr) : instr list =
     match i with
     | Bin (Mul, d, a, b)   -> [Call ([d], "__mul", [a; b])]
     | Bin (Mulh, d, a, b)  -> [Call ([d], "__mulh", [a; b])]
+    | Bin (Mulhsu, d, a, b) -> [Call ([d], "__mulhsu", [a; b])]
     | Bin (Mulhu, d, a, b) -> [Call ([d], "__mulhu", [a; b])]
     | Bin (Div, d, a, b)   -> [Call ([d], "__div", [a; b])]
+    | Bin (Divu, d, a, b)  -> [Call ([d], "__divu", [a; b])]
     | Bin (Rem, d, a, b)   -> [Call ([d], "__rem", [a; b])]
-    | Bin ((Mulhsu | Divu | Remu), _, _, _) ->
-        failwith "mulhsu/divu/remu require --march=rv32im or rv32im_zbb"
+    | Bin (Remu, d, a, b)  -> [Call ([d], "__remu", [a; b])]
     | _ -> [i]
 
 (* プログラム全体の変換 *)

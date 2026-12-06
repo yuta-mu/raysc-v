@@ -634,14 +634,6 @@ fn __rcp(a: i32) -> i32 {
 |}
 
 let stdlib_im_zbb_to_i = {|
-fn __min(a: i32, b: i32) -> i32 {
-    if (a < b) { return a; } else { return b; }
-}
-
-fn __max(a: i32, b: i32) -> i32 {
-    if (a > b) { return a; } else { return b; }
-}
-
 fn __andn(a: i32, b: i32) -> i32 {
     return a & (b ^ -1);
 }
@@ -652,6 +644,22 @@ fn __orn(a: i32, b: i32) -> i32 {
 
 fn __xnor(a: i32, b: i32) -> i32 {
     return (a ^ b) ^ -1;
+}
+
+fn __max(a: i32, b: i32) -> i32 {
+    if (a > b) { return a; } else { return b; }
+}
+
+fn __maxu(a: i32, b: i32) -> i32 {
+    if (__hw_binop("gtu", a, b)) { return a; } else { return b; }
+}
+
+fn __min(a: i32, b: i32) -> i32 {
+    if (a < b) { return a; } else { return b; }
+}
+
+fn __minu(a: i32, b: i32) -> i32 {
+    if (__hw_binop("ltu", a, b)) { return a; } else { return b; }
 }
 
 fn __clz(x: i32) -> i32 {
@@ -667,6 +675,14 @@ fn __clz(x: i32) -> i32 {
     if (__hw_binop("srl", y, 30) == 0) { n = n + 2;  y = y << 2;  }
     if (y >= 0) { n = n + 1; }
     return n;
+}
+
+fn __sext_b(a: i32) -> i32 {
+    return (a << 24) >> 24;
+}
+
+fn __sext_h(a: i32) -> i32 {
+    return (a << 16) >> 16;
 }
 |}
 
@@ -750,6 +766,14 @@ fn __mulh(a: i32, b: i32) -> i32 {
     return hi;
 }
 
+fn __mulhsu(a: i32, b: i32) -> i32 {
+    let hi: i32;
+
+    hi = __mulhu(a, b);
+    if (a < 0) { hi = hi - b; }
+    return hi;
+}
+
 fn __udiv_rem(n: i32, d: i32, is_rem: i32) -> i32 {
     let shift: i32;
     let d_shifted: i32;
@@ -803,6 +827,10 @@ fn __div(a: i32, b: i32) -> i32 {
     if (neg != 0) { return -q; } else { return q; }
 }
 
+fn __divu(a: i32, b: i32) -> i32 {
+    return __udiv_rem(a, b, 0);
+}
+
 fn __rem(a: i32, b: i32) -> i32 {
     let neg: i32;
     let ua: i32;
@@ -820,6 +848,10 @@ fn __rem(a: i32, b: i32) -> i32 {
 
     r = __udiv_rem(ua, ub, 1);
     if (neg != 0) { return -r; } else { return r; }
+}
+
+fn __remu(a: i32, b: i32) -> i32 {
+    return __udiv_rem(a, b, 1);
 }
 |}
 
