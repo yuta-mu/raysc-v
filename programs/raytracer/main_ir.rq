@@ -251,9 +251,9 @@ fn random_unit_vector() -> vec3 {
     let sample: vec3;
     let lensq: q16;
     for attempt in 0..64 {
-        rx = rand_q16_s();
-        ry = rand_q16_s();
-        rz = rand_q16_s();
+        rx = qrands();
+        ry = qrands();
+        rz = qrands();
         sample = vec3(rx, ry, rz);
         lensq = sample <.> sample;
         if (lensq >= Q_UNIT_MIN_LENSQ && lensq <= 1.0) {
@@ -268,8 +268,8 @@ fn random_in_unit_disk() -> vec3 {
     let ry: q16;
     let p: vec3;
     for attempt in 0..64 {
-        rx = rand_q16_s();
-        ry = rand_q16_s();
+        rx = qrands();
+        ry = qrands();
         p = vec3(rx, ry, 0.0);
         if ((p <.> p) < 1.0) {
             return p;
@@ -371,7 +371,7 @@ fn scatter_sphere(index: i32, ray_in: Ray, t: q16) -> ScatterResult {
     if (ratio * sin_theta > 1.0) {
         direction = vec3_reflect(ray_in.d, normal);
     } else {
-        if (schlick_reflectance(cos_theta, ratio) > rand_q16()) {
+        if (schlick_reflectance(cos_theta, ratio) > qrand()) {
             direction = vec3_reflect(ray_in.d, normal);
         } else {
             direction = vec3_refract(ray_in.d, normal, ratio);
@@ -443,8 +443,8 @@ fn camera_get_ray(cam: Camera, fx_base: q16, fy_base: q16, inv_w: q16, inv_h: q1
     let ray_origin: vec3;
     let ray: Ray;
 
-    rx = rand_q16();
-    ry = rand_q16();
+    rx = qrand();
+    ry = qrand();
     fx = fx_base + rx * inv_w;
     fy = fy_base + ry * inv_h;
     pixel_sample = cam.viewport_upper_left + cam.viewport_u * fx + cam.viewport_v * fy;
@@ -548,7 +548,7 @@ fn camera_render(seed: i32, cam: Camera) -> void {
     let fx_base: q16;
     let fy_base: q16;
 
-    rng_seed(seed);
+    qseed(seed);
     inv_w = rcp(q16(WIDTH));
     inv_h = rcp(q16(HEIGHT));
     inv_spp = rcp(q16(SAMPLES_PER_PIXEL));
