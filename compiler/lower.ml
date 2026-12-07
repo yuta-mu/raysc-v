@@ -1,14 +1,5 @@
 open Ir
 
-(* ターゲット定義 *)
-type accel = Off | Math | Rand | Isect
-type march = I | Im | Im_zbb
-
-type target = {
-  accel : accel;
-  march : march;
-}
-
 (* 1 命令 -> 複数命令 への変換をプログラム全体に適用する *)
 let apply_pass (f : instr -> instr list) (p : program) : program =
   let map_block b =
@@ -20,36 +11,36 @@ let apply_pass (f : instr -> instr list) (p : program) : program =
   in
   { p with funcs = List.map map_func p.funcs }
 
-(* Math / 乱数 / アクセラレータ命令 の変換 *)
-let lower_accel_instr (t : target) (i : instr) : instr list =
+(* Target.Math / 乱数 / アクセラレータ命令 の変換 *)
+let lower_accel_instr (t : Target.t) (i : instr) : instr list =
   match i, t.accel with
   (* 変換できない命令のチェック *)
-  | AccelSetSphere _, (Off | Math | Rand) ->
+  | AccelSetSphere _, (Target.Off | Target.Math | Target.Rand) ->
       failwith "accel_set_sphere requires --accel=isect"
-  | AccelHit _, (Off | Math | Rand) ->
+  | AccelHit _, (Target.Off | Target.Math | Target.Rand) ->
       failwith "accel_hit requires --accel=isect"
-  | Supplier (AccelT, _), (Off | Math | Rand) ->
+  | Supplier (AccelT, _), (Target.Off | Target.Math | Target.Rand) ->
       failwith "accel_t requires --accel=isect"
-  | Consumer (Qseed, _), (Off | Math) ->
+  | Consumer (Qseed, _), (Target.Off | Target.Math) ->
       failwith "qseed requires --accel=rand or --accel=isect"
-  | Supplier ((Qrand | Qrands), _), (Off | Math) ->
+  | Supplier ((Qrand | Qrands), _), (Target.Off | Target.Math) ->
       failwith "qrand/qrands require --accel=rand or --accel=isect"
 
-  (* Off : ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
-  | Bin (QMul, d, a, b), Off ->
+  (* Target.Off : ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
+  | Bin (QMul, d, a, b), Target.Off ->
       [Call ([d], "__qmul", [a; b])]
-  | Un (QSqrt, d, a),Off ->
+  | Un (QSqrt, d, a),Target.Off ->
       [Call ([d], "__sqrt", [a])]
-  | Un (QRsqrt, d, a), Off ->
+  | Un (QRsqrt, d, a), Target.Off ->
       [Call ([d], "__rsqrt", [a])]
-  | Un (QRcp, d, a), Off ->
+  | Un (QRcp, d, a), Target.Off ->
       [Call ([d], "__rcp", [a])]
 
   | _ -> [i]
 
 (* Zbb 拡張命令の変換 *)
-let lower_zbb_instr (t : target) (i : instr) : instr list =
-  if t.march = Im_zbb then [i]
+let lower_zbb_instr (t : Target.t) (i : instr) : instr list =
+  if t.march = Target.Im_zbb then [i]
   else
     (* ハードウェア命令を標準ライブラリの関数呼び出しに変換 *)
     match i with
@@ -66,8 +57,8 @@ let lower_zbb_instr (t : target) (i : instr) : instr list =
     | _ -> [i]
 
 (* M 拡張命令の変換 *)
-let lower_m_instr (t : target) (i : instr) : instr list =
-  if t.march <> I then [i]
+let lower_m_instr (t : Target.t) (i : instr) : instr list =
+  if t.march <> Target.I then [i]
   else
     match i with
     | Bin (Mul, d, a, b)   -> [Call ([d], "__mul", [a; b])]
@@ -81,7 +72,7 @@ let lower_m_instr (t : target) (i : instr) : instr list =
     | _ -> [i]
 
 (* プログラム全体の変換 *)
-let run (t : target) (p : program) : program =
+let run (t : Target.t) (p : program) : program =
   let p1 = apply_pass (lower_accel_instr t) p in
   let p2 = apply_pass (lower_zbb_instr t) p1 in
   let p3 = apply_pass (lower_m_instr t) p2 in
