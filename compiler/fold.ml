@@ -142,41 +142,42 @@ let fold_block (b : block) : block =
     let ks = Hashtbl.fold (fun k s acc -> if s = d then k :: acc else acc) copies [] in
     List.iter (Hashtbl.remove copies) ks in
 
-  let body = List.map (fun i -> 
+  let body = List.filter_map (fun i -> 
     let i = subst_uses root i in
-    let i' = match i with
-    | Move (d, a) -> 
-      (match value a with
-      (*aの中身が定数nだとわかっているかで分岐*)
-      | Some n -> Const (d, n) 
-      | None -> i)
-    | Bin (op, d, a, c) ->
-      simplify_bin op d a c (value a) (value c)
-    | Un (op, d, a) -> 
-      (match value a with
-      | Some x -> Const (d, eval_un op x)
-      | None -> i)
-    | _ -> i
+    let i' =
+      match i with
+      | Move (d, a) -> 
+        (match value a with
+         (*aの中身が定数nだとわかっているかで分岐*)
+         | Some n -> Const (d, n) 
+         | None -> i)
+      | Bin (op, d, a, c) ->
+        simplify_bin op d a c (value a) (value c)
+      | Un (op, d, a) -> 
+        (match value a with
+         | Some x -> Const (d, eval_un op x)
+         | None -> i)
+      | _ -> i
+    in
+    (match i' with
+     | Const (d, n) -> Hashtbl.replace known d n (*メモを更新*)
+     | _ -> forget i'); (*メモから消す*)
+    List.iter kill (defs i');
+    (match i' with
+     | Move (d, s) when d <> s -> Hashtbl.replace copies d s
+     | _ -> ());
+    match i' with Move (d, s) when d = s -> None | _ -> Some i') b.body
   in
-  (match i' with
-  | Const (d, n) -> Hashtbl.replace known d n (*メモを更新*)
-  | _ -> forget i'); (*メモから消す*)
-  List.iter kill (defs i');
-  (match i' with
-   | Move (d, s) when d <> s -> Hashtbl.replace copies d s
-   | _ -> ());
-  i'
-) b.body in
   let term = match b.term with
     | Branch (c, t, f) -> 
       let c = root c in
         (match value c with
-        | Some n -> Jump (if n <> 0l then t else f)
-        | None -> Branch (c, t, f))
+         | Some n -> Jump (if n <> 0l then t else f)
+         | None -> Branch (c, t, f))
     | Ret vs -> Ret (List.map root vs)
     | other -> other
   in
-{b with body; term}
+  {b with body; term}
 
 let run (p : program) : program =
   { p with funcs = List.map (fun f -> { f with blocks = List.map fold_block f.blocks }) p.funcs }
