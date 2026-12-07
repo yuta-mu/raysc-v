@@ -25,6 +25,7 @@ type context = {
   structs : (string, field_decl list) Hashtbl.t;
   functions : (string, fn_info) Hashtbl.t;
   global_names : (string, string) Hashtbl.t;
+  runtime_sigs : Builtins.builtin_def list;
 }
 
 let builtins =
@@ -99,7 +100,7 @@ let rec const_eval structs expected e =
        | _ -> error "array literal requires array type")
   | _ -> error "constant initializer must be composed of literals only"
 
-let analyze ~stdlib user =
+let analyze ~stdlib ?(runtime_sigs = []) user =
   let program = stdlib @ user in
   let global_names = Hashtbl.create 32 in
   let add_global n what =
@@ -107,6 +108,7 @@ let analyze ~stdlib user =
     Hashtbl.add global_names n what
   in
   List.iter (fun n -> add_global n "builtin") builtins;
+  List.iter (fun b -> add_global b.Builtins.name "runtime") runtime_sigs;
 
   let structs = Hashtbl.create 16 in
   let consts = Hashtbl.create 16 in
@@ -182,7 +184,7 @@ let analyze ~stdlib user =
   let main_fn = Hashtbl.find functions "main" in
   if main_fn.params <> [] || main_fn.ret_type <> Void then fail "main must have signature 'fn main() -> void'";
 
-  let ctx = { consts; structs; functions; global_names } in
+  let ctx = { consts; structs; functions; global_names; runtime_sigs } in
 
   Hashtbl.iter (fun _ info ->
     let rec infer e =
@@ -276,7 +278,8 @@ let analyze ~stdlib user =
                Any
            | _ -> error "__any expects 1 argument")
       | Call (n, args) ->
-          (match Builtins.lookup n with
+          let runtime = if info.is_stdlib then runtime_sigs else [] in
+          (match Builtins.lookup ~runtime n with
            | Some b ->
                let ats = List.map infer args in
                if List.length ats <> List.length b.Builtins.param_types then
@@ -381,7 +384,7 @@ let infer_expr ctx info e =
     | Call ("print", _) -> Void
     | Call ("__hw_binop", _) | Call ("__hw_unop", _) | Call ("__any", _) -> Any
     | Call (n, _) ->
-        (match Builtins.lookup n with
+        (match Builtins.lookup ~runtime:ctx.runtime_sigs n with
          | Some b -> b.Builtins.ret_type
          | None ->
              (match Hashtbl.find_opt ctx.structs n with

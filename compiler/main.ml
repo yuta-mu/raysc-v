@@ -13,7 +13,7 @@ let () =
   let output_file = ref "" in
   let opt_level = ref 0 in
   let accel_mode = ref "off" in
-  let march = ref "rv32im" in
+  let march_mode = ref "rv32im" in
   let dump_ir = ref false in
   let inline_flag = ref false in
   let fold_flag = ref false in
@@ -27,7 +27,7 @@ let () =
     ("-O2", Arg.Unit (fun () -> opt_level := 2), "Optimization level 2");
     ("-O3", Arg.Unit (fun () -> opt_level := 3), "Optimization level 3");
     ("--accel", Arg.Set_string accel_mode, "Accelerator mode (off|math|rand|isect)");
-    ("--march", Arg.Set_string march, "Target architecture (rv32i|rv32im|rv32im_zbb)");
+    ("--march", Arg.Set_string march_mode, "Target architecture (rv32i|rv32im|rv32im_zbb)");
     ("--dump-ir", Arg.Set dump_ir, "Print the IR to stdout");
     ("--inline", Arg.Set inline_flag, "Inline all function calls");
     ("--fold", Arg.Set fold_flag, "Constant folding / propagation");
@@ -44,59 +44,41 @@ let () =
 
   (*モード(最適化より前に決める)*)
   let accel = match !accel_mode with
-    | "off" -> Lower.Off
-    | "math" -> Lower.Math
-    | "rand" -> Lower.Rand
-    | "isect" -> Lower.Isect
+    | "off" -> Target.Off
+    | "math" -> Target.Math
+    | "rand" -> Target.Rand
+    | "isect" -> Target.Isect
     | _ -> prerr_endline ("Unknown accelerator mode: " ^ !accel_mode); exit 1
   in
-  let mrc = match !march with
-    | "rv32i" -> Lower.I
-    | "rv32im" -> Lower.Im
-    | "rv32im_zbb" -> Lower.Im_zbb
-    | _ -> prerr_endline ("Unknown target architecture: " ^ !march); exit 1
+  let march = match !march_mode with
+    | "rv32i" -> Target.I
+    | "rv32im" -> Target.Im
+    | "rv32im_zbb" -> Target.Im_zbb
+    | _ -> prerr_endline ("Unknown target architecture: " ^ !march_mode); exit 1
   in
-  let target = { Lower.accel; march = mrc } in
-  let use_rq = match !stdlib_mode with
-    | "" -> !opt_level >= 3
-    | "rq" -> true
-    | "asm" -> false
+  let target = { Target.accel; Target.march } in
+  let do_inline = !inline_flag || !opt_level >= 1 in
+  let do_fold = !fold_flag || !opt_level >= 1 in
+  let do_regalloc = !regalloc_flag || !opt_level >= 2 in
+  let do_o3 = !opt_level >= 3 in 
+  let mode = match !stdlib_mode with
+    | "" -> Target.Auto
+    | "rq" -> Target.Rq
+    | "asm" -> Target.Asm
     | _ -> prerr_endline ("Unknown stdlib mode: " ^ !stdlib_mode); exit 1
   in
 
   (* モードに合わせた標準ライブラリを構成 *)
-  let (stdlib_source, runtime_asm) =
-    if use_rq then
-      let rq = match accel, mrc with
-        | Lower.Off, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_i
-        | Lower.Off, Lower.Im -> Builtins.stdlib_im_zbb_to_i ^ Builtins.stdlib_math_to_im
-        | Lower.Off, Lower.Im_zbb -> Builtins.stdlib_math_to_im_zbb
-        | _, Lower.I -> Builtins.stdlib_im_to_i ^ Builtins.stdlib_im_zbb_to_i
-        | _, Lower.Im -> Builtins.stdlib_im_zbb_to_i
-        | _, Lower.Im_zbb -> ""
-      in
-      (rq, "")
-    else
-      match accel, mrc with
-      | Lower.Off, Lower.I -> ("", Builtins.runtime_im_to_i ^ Builtins.runtime_im_zbb_to_i ^ Builtins.runtime_math_to_i)
-      | Lower.Off, Lower.Im -> ("", Builtins.runtime_im_zbb_to_i ^ Builtins.runtime_math_to_im)
-      | Lower.Off, Lower.Im_zbb -> ("", Builtins.runtime_math_to_im_zbb)
-      | _, Lower.I -> ("", Builtins.runtime_im_to_i ^ Builtins.runtime_im_zbb_to_i)
-      | _, Lower.Im -> ("", Builtins.runtime_im_zbb_to_i)
-      | _, Lower.Im_zbb -> ("", "")
-  in
-  let stdlib_source = stdlib_source ^ Builtins.stdlib in
+  let stdlib = Builtins.make_stdlib { Target.target; mode; opt_level = !opt_level; do_inline } in
   (* 標準ライブラリとユーザーコードを別々にパース *)
-  let stdlib_ast =
-    parse_lexbuf "<stdlib>" (Lexing.from_string stdlib_source)
-  in
+  let stdlib_ast = parse_lexbuf "<stdlib>" (Lexing.from_string stdlib.rq) in
   let ch = open_in !input_file in
   let user_ast = parse_lexbuf !input_file (Lexing.from_channel ch) in
   close_in ch;
 
   (* 意味解析 *)
   let ctx =
-    try Semant.analyze ~stdlib:stdlib_ast user_ast with
+    try Semant.analyze ~stdlib:stdlib_ast ~runtime_sigs:stdlib.Builtins.sigs user_ast with
     | Semant.Error msg -> prerr_endline ("semantic error: " ^ msg); exit 1
   in
 
@@ -106,10 +88,6 @@ let () =
     | Semant.Error msg -> prerr_endline ("semantic error: " ^ msg); exit 1
   in
 
-  let do_inline = !inline_flag || !opt_level >= 1 in
-  let do_fold = !fold_flag || !opt_level >= 1 in
-  let do_regalloc = !regalloc_flag || !opt_level >= 2 in
-  let do_o3 = !opt_level >= 3 in 
   let merge_all ir =
     { ir with Ir.funcs = List.map Inline.merge_blocks ir.Ir.funcs }
   in
@@ -150,9 +128,10 @@ let () =
 
   (* コード生成 *)
   let asm =
-    try Emitter.emit_program ~regalloc:do_regalloc ~opt3:do_o3 ~runtime_asm ir with
+    try Emitter.emit_program ~regalloc:do_regalloc ~opt3:do_o3 ~runtime_asm:stdlib.Builtins.asm ir with
     | Failure msg -> prerr_endline msg; exit 1    (* frame too large など *)
   in
   let out = open_out !output_file in
   output_string out asm;
   close_out out
+

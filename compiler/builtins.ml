@@ -10,6 +10,7 @@ type builtin_kind =
   | B_Supplier of Ir.supp
   | B_AccelSetSphere
   | B_AccelHit
+  | B_Runtime
 
 (* 組み込み関数の定義レコード *)
 type builtin_def = {
@@ -116,13 +117,21 @@ let hw_unops : (string * Ir.unop) list = [
 ]
 
 (* 名前から組み込み関数, ハードウェア命令を検索 *)
-let lookup name =
-  List.find_opt (fun b -> b.name = name) all_builtins
+let lookup ?(runtime = []) name =
+  match List.find_opt (fun b -> b.name = name) all_builtins with
+  | Some _ as res -> res
+  | None -> List.find_opt (fun b -> b.name = name) runtime
 let lookup_hw_binop name = List.assoc_opt name hw_binops
 let lookup_hw_unop  name = List.assoc_opt name hw_unops
 
 (* 標準ライブラリ *)
-let stdlib = {|
+
+(* シグネチャ宣言用 *)
+let sig_def name param_types ret_type =
+  { name; param_types; ret_type; kind = B_Runtime }
+
+(* default : 常に AST 注入 *)
+let rq_default = {|
 fn qabs(x: q16) -> q16 {
     return qmax(x, -x);
 }
@@ -132,7 +141,18 @@ fn qclamp(x: q16, min_val: q16, max_val: q16) -> q16 {
 }
 |}
 
-let stdlib_math_to_im_zbb = {|
+(* math -> off (im_zbb) *)
+let sig_math_to_im_zbb_light = [
+  sig_def "__qmul" [I32; I32] I32;
+]
+let sig_math_to_im_zbb_heavy = [
+  sig_def "__sqrt"  [I32] I32;
+  sig_def "__rsqrt" [I32] I32;
+  sig_def "__rcp"   [I32] I32;
+]
+let sig_math_to_im_zbb = sig_math_to_im_zbb_light @ sig_math_to_im_zbb_heavy
+
+let rq_math_to_im_zbb_light = {|
 fn __qmul(a: i32, b: i32) -> i32 {
     let lo: i32;
     let hi: i32;
@@ -143,7 +163,8 @@ fn __qmul(a: i32, b: i32) -> i32 {
     hi = hi << 16;
     return lo | hi;
 }
-
+|}
+let rq_math_to_im_zbb_heavy = {|
 fn __sqrt(a: i32) -> i32 {
     let hi: i32;
     let lo: i32;
@@ -249,8 +270,138 @@ fn __rcp(a: i32) -> i32 {
     return q + 1;
 }
 |}
+let rq_math_to_im_zbb = rq_math_to_im_zbb_light ^ rq_math_to_im_zbb_heavy
 
-let stdlib_math_to_im = {|
+let asm_math_to_im_zbb_light = {|
+.globl __qmul
+__qmul:
+mul t0, a0, a1
+mulh a0, a0, a1
+srli t0, t0, 16
+slli a0, a0, 16
+or a0, a0, t0
+jalr zero, ra, 0
+|}
+let asm_math_to_im_zbb_heavy = {|
+.globl __sqrt
+__sqrt:
+blez a0, .L_sqrt_zero
+clz t0, a0
+srli t0, t0, 1
+li t2, 23
+sub t2, t2, t0
+li t0, 1
+sll t0, t0, t2
+srai a1, a0, 16
+slli t6, a0, 16
+li t1, 0
+beqz a1, .L_sqrt_small
+.L_sqrt_loop:
+or t3, t1, t0
+mul t4, t3, t3
+mulh t5, t3, t3
+blt t5, a1, .L_sqrt_accept
+bgt t5, a1, .L_sqrt_next
+bltu t6, t4, .L_sqrt_next
+.L_sqrt_accept:
+mv t1, t3
+.L_sqrt_next:
+srli t0, t0, 1
+bnez t0, .L_sqrt_loop
+mv a0, t1
+jalr zero, ra, 0
+.L_sqrt_small:
+or t3, t1, t0
+mul t4, t3, t3
+bltu t6, t4, .L_sqrt_small_next
+mv t1, t3
+.L_sqrt_small_next:
+srli t0, t0, 1
+bnez t0, .L_sqrt_small
+mv a0, t1
+jalr zero, ra, 0
+.L_sqrt_zero:
+li a0, 0
+jalr zero, ra, 0
+
+.globl __rsqrt
+__rsqrt:
+blez a0, .L_rsqrt_zero
+clz t0, a0
+addi t0, t0, 17
+srli t0, t0, 1
+li t1, 1
+sll t1, t1, t0
+mv a1, a0
+li a0, 0
+lui t2, 0x10
+.L_rsqrt_loop:
+or t3, a0, t1
+mul t4, t3, t3
+mulhu t5, t3, t3
+mulhu t6, t4, a1
+mulhu a2, t5, a1
+mul t5, t5, a1
+add t5, t5, t6
+sltu t6, t5, t6
+add t6, a2, t6
+bnez t6, .L_rsqrt_branch
+bgeu t5, t2, .L_rsqrt_branch
+.L_rsqrt_store:
+mv a0, t3
+.L_rsqrt_next:
+srli t1, t1, 1
+bnez t1, .L_rsqrt_loop
+jalr zero, ra, 0
+.L_rsqrt_branch:
+bne t5, t2, .L_rsqrt_next
+bnez t6, .L_rsqrt_next
+mul t4, t4, a1
+beqz t4, .L_rsqrt_store
+j .L_rsqrt_next
+.L_rsqrt_zero:
+li a0, 0
+jalr zero, ra, 0
+
+.globl __rcp
+__rcp:
+beqz a0, .L_rcp_max
+bltz a0, .L_rcp_neg
+li t0, 2
+bgeu t0, a0, .L_rcp_max
+neg t1, a0
+divu a0, t1, a0
+addi a0, a0, 1
+jalr zero, ra, 0
+.L_rcp_neg:
+neg t1, a0
+li t0, 2
+lui a0, 0x80000
+bgeu t0, t1, .L_rcp_ret
+li a0, -1
+divu a0, a0, t1
+not a0, a0
+jalr zero, ra, 0
+.L_rcp_max:
+lui a0, 0x80000
+addi a0, a0, -1
+.L_rcp_ret:
+jalr zero, ra, 0
+|}
+let asm_math_to_im_zbb = asm_math_to_im_zbb_light ^ asm_math_to_im_zbb_heavy
+
+(* math -> off (im) *)
+let sig_math_to_im_light = [
+  sig_def "__qmul" [I32; I32] I32;
+]
+let sig_math_to_im_heavy = [
+  sig_def "__sqrt"  [I32] I32;
+  sig_def "__rsqrt" [I32] I32;
+  sig_def "__rcp"   [I32] I32;
+]
+let sig_math_to_im = sig_math_to_im_light @ sig_math_to_im_heavy
+
+let rq_math_to_im_light = {|
 fn __qmul(a: i32, b: i32) -> i32 {
     let lo: i32;
     let hi: i32;
@@ -261,7 +412,8 @@ fn __qmul(a: i32, b: i32) -> i32 {
     hi = hi << 16;
     return lo | hi;
 }
-
+|}
+let rq_math_to_im_heavy = {|
 fn __sqrt(a: i32) -> i32 {
     let hi: i32;
     let lo: i32;
@@ -382,8 +534,138 @@ fn __rcp(a: i32) -> i32 {
     return q + 1;
 }
 |}
+let rq_math_to_im = rq_math_to_im_light ^ rq_math_to_im_heavy
 
-let stdlib_math_to_i = {|
+let asm_math_to_im_light = {|
+.globl __qmul
+__qmul:
+mul t0, a0, a1
+mulh a0, a0, a1
+srli t0, t0, 16
+slli a0, a0, 16
+or a0, a0, t0
+jalr zero, ra, 0
+|}
+let asm_math_to_im_heavy = {|
+.globl __sqrt
+__sqrt:
+blez a0, .L_sqrt_zero
+srai a1, a0, 16
+slli t6, a0, 16
+li t1, 0
+beqz a1, .L_sqrt_small_init
+srli t2, a1, 8
+li t0, 0x00080000
+beqz t2, .L_sqrt_loop
+li t0, 0x00800000
+.L_sqrt_loop:
+or t3, t1, t0
+mul t4, t3, t3
+mulh t5, t3, t3
+blt t5, a1, .L_sqrt_accept
+bgt t5, a1, .L_sqrt_next
+bltu t6, t4, .L_sqrt_next
+.L_sqrt_accept:
+mv t1, t3
+.L_sqrt_next:
+srli t0, t0, 1
+bnez t0, .L_sqrt_loop
+mv a0, t1
+jalr zero, ra, 0
+.L_sqrt_small_init:
+li t0, 0x00008000
+.L_sqrt_small_loop:
+or t3, t1, t0
+mul t4, t3, t3
+bltu t6, t4, .L_sqrt_small_next
+mv t1, t3
+.L_sqrt_small_next:
+srli t0, t0, 1
+bnez t0, .L_sqrt_small_loop
+mv a0, t1
+jalr zero, ra, 0
+.L_sqrt_zero:
+li a0, 0
+jalr zero, ra, 0
+
+.globl __rsqrt
+__rsqrt:
+blez a0, .L_rsqrt_zero
+srli t0, a0, 16
+lui t1, 0x10
+bnez t0, .L_rsqrt_init
+srli t0, a0, 8
+lui t1, 0x100
+bnez t0, .L_rsqrt_init
+lui t1, 0x1000
+.L_rsqrt_init:
+mv a1, a0
+li a0, 0
+lui t2, 0x10
+.L_rsqrt_loop:
+or t3, a0, t1
+mul t4, t3, t3
+mulhu t5, t3, t3
+mulhu t6, t4, a1
+mulhu a2, t5, a1
+mul t5, t5, a1
+add t5, t5, t6
+sltu t6, t5, t6
+add t6, a2, t6
+bnez t6, .L_rsqrt_branch
+bgeu t5, t2, .L_rsqrt_branch
+.L_rsqrt_store:
+mv a0, t3
+.L_rsqrt_next:
+srli t1, t1, 1
+bnez t1, .L_rsqrt_loop
+jalr zero, ra, 0
+.L_rsqrt_branch:
+bne t5, t2, .L_rsqrt_next
+bnez t6, .L_rsqrt_next
+mul t4, t4, a1
+beqz t4, .L_rsqrt_store
+j .L_rsqrt_next
+.L_rsqrt_zero:
+li a0, 0
+jalr zero, ra, 0
+
+.globl __rcp
+__rcp:
+beqz a0, .L_rcp_max
+bltz a0, .L_rcp_neg
+li t0, 2
+bgeu t0, a0, .L_rcp_max
+neg t1, a0
+divu a0, t1, a0
+addi a0, a0, 1
+jalr zero, ra, 0
+.L_rcp_neg:
+neg t1, a0
+li t0, 2
+lui a0, 0x80000
+bgeu t0, t1, .L_rcp_ret
+li a0, -1
+divu a0, a0, t1
+not a0, a0
+jalr zero, ra, 0
+.L_rcp_max:
+lui a0, 0x80000
+addi a0, a0, -1
+.L_rcp_ret:
+jalr zero, ra, 0
+|}
+let asm_math_to_im = asm_math_to_im_light ^ asm_math_to_im_heavy
+
+(* math -> off (i) *)
+let sig_math_to_i = [
+  sig_def "__qmul"  [I32; I32] I32;
+  sig_def "__sqrt"  [I32]      I32;
+  sig_def "__rsqrt" [I32]      I32;
+  sig_def "__rcp"   [I32]      I32;
+]
+
+let rq_math_to_i = {|
 fn __qmul(a: i32, b: i32) -> i32 {
     let neg: i32;
     let ua: i32;
@@ -635,465 +917,7 @@ fn __rcp(a: i32) -> i32 {
 }
 |}
 
-let stdlib_im_zbb_to_i = {|
-fn __andn(a: i32, b: i32) -> i32 {
-    return a & (b ^ -1);
-}
-
-fn __orn(a: i32, b: i32) -> i32 {
-    return a | (b ^ -1);
-}
-
-fn __xnor(a: i32, b: i32) -> i32 {
-    return (a ^ b) ^ -1;
-}
-
-fn __max(a: i32, b: i32) -> i32 {
-    if (a > b) { return a; } else { return b; }
-}
-
-fn __maxu(a: i32, b: i32) -> i32 {
-    if (__hw_binop("gtu", a, b)) { return a; } else { return b; }
-}
-
-fn __min(a: i32, b: i32) -> i32 {
-    if (a < b) { return a; } else { return b; }
-}
-
-fn __minu(a: i32, b: i32) -> i32 {
-    if (__hw_binop("ltu", a, b)) { return a; } else { return b; }
-}
-
-fn __clz(x: i32) -> i32 {
-    let n: i32;
-    let y: i32;
-
-    if (x == 0) { return 32; }
-    n = 0;
-    y = x;
-    if (__hw_binop("srl", y, 16) == 0) { n = n + 16; y = y << 16; }
-    if (__hw_binop("srl", y, 24) == 0) { n = n + 8;  y = y << 8;  }
-    if (__hw_binop("srl", y, 28) == 0) { n = n + 4;  y = y << 4;  }
-    if (__hw_binop("srl", y, 30) == 0) { n = n + 2;  y = y << 2;  }
-    if (y >= 0) { n = n + 1; }
-    return n;
-}
-
-fn __sext_b(a: i32) -> i32 {
-    return (a << 24) >> 24;
-}
-
-fn __sext_h(a: i32) -> i32 {
-    return (a << 16) >> 16;
-}
-|}
-
-let stdlib_im_to_i = {|
-fn __mul(a: i32, b: i32) -> i32 {
-    let res: i32;
-    let multiplier: i32;
-    let multiplicand: i32;
-
-    if (__hw_binop("ltu", a, b)) {
-        multiplier = a;
-        multiplicand = b;
-    } else {
-        multiplier = b;
-        multiplicand = a;
-    }
-
-    res = 0;
-    while (multiplier != 0) {
-        if ((multiplier & 1) != 0) {
-            res = res + multiplicand;
-        }
-        multiplicand = multiplicand << 1;
-        multiplier = __hw_binop("srl", multiplier, 1);
-    }
-    return res;
-}
-
-fn __mulhu(a: i32, b: i32) -> i32 {
-    let a_lo: i32;
-    let a_hi: i32;
-    let b_lo: i32;
-    let b_hi: i32;
-    let p0: i32;
-    let p1: i32;
-    let p2: i32;
-    let p3: i32;
-    let mid1: i32;
-    let carry1: i32;
-    let mid2: i32;
-    let carry2: i32;
-
-    a_hi = __hw_binop("srl", a, 16);
-    b_hi = __hw_binop("srl", b, 16);
-    if (a_hi == 0 && b_hi == 0) { return 0; }
-
-    a_lo = a & 0xFFFF;
-    b_lo = b & 0xFFFF;
-    p0 = __mul(a_lo, b_lo);
-
-    if (a_hi == 0) {
-        p1 = __mul(a_lo, b_hi);
-        return __hw_binop("srl", p1 + __hw_binop("srl", p0, 16), 16);
-    }
-    if (b_hi == 0) {
-        p2 = __mul(a_hi, b_lo);
-        return __hw_binop("srl", p2 + __hw_binop("srl", p0, 16), 16);
-    }
-
-    p1 = __mul(a_lo, b_hi);
-    p2 = __mul(a_hi, b_lo);
-    p3 = __mul(a_hi, b_hi);
-
-    mid1 = p1 + __hw_binop("srl", p0, 16);
-    carry1 = 0;
-    if (__hw_binop("ltu", mid1, p1)) { carry1 = 0x10000; }
-
-    mid2 = mid1 + p2;
-    carry2 = 0;
-    if (__hw_binop("ltu", mid2, mid1)) { carry2 = 0x10000; }
-
-    return p3 + __hw_binop("srl", mid2, 16) + carry1 + carry2;
-}
-
-fn __mulh(a: i32, b: i32) -> i32 {
-    let hi: i32;
-
-    hi = __mulhu(a, b);
-    if (a < 0) { hi = hi - b; }
-    if (b < 0) { hi = hi - a; }
-    return hi;
-}
-
-fn __mulhsu(a: i32, b: i32) -> i32 {
-    let hi: i32;
-
-    hi = __mulhu(a, b);
-    if (a < 0) { hi = hi - b; }
-    return hi;
-}
-
-fn __udiv_rem(n: i32, d: i32, is_rem: i32) -> i32 {
-    let shift: i32;
-    let d_shifted: i32;
-    let bit: i32;
-    let q: i32;
-    let r: i32;
-
-    if (d == 0) {
-        if (is_rem != 0) { return n; } else { return -1; }
-    }
-    if (__hw_binop("ltu", n, d)) {
-        if (is_rem != 0) { return n; } else { return 0; }
-    }
-    if (n == d) {
-        if (is_rem != 0) { return 0; } else { return 1; }
-    }
-
-    shift = clz(d) - clz(n);
-    d_shifted = d << shift;
-    bit = 1 << shift;
-    q = 0;
-    r = n;
-    while (bit != 0 && r != 0) {
-        if (__hw_binop("geu", r, d_shifted)) {
-            r = r - d_shifted;
-            q = q | bit;
-        }
-        d_shifted = __hw_binop("srl", d_shifted, 1);
-        bit = __hw_binop("srl", bit, 1);
-    }
-    if (is_rem != 0) { return r; } else { return q; }
-}
-
-fn __div(a: i32, b: i32) -> i32 {
-    let neg: i32;
-    let ua: i32;
-    let ub: i32;
-    let q: i32;
-
-    if (b == 0) { return -1; }
-    // INT32_MIN / -1 のオーバーフロー処理
-    if (a == 0x80000000 && b == -1) { return 0x80000000; }
-
-    neg = 0;
-    ua = a;
-    ub = b;
-    if (ua < 0) { ua = -ua; neg = neg ^ 1; }
-    if (ub < 0) { ub = -ub; neg = neg ^ 1; }
-
-    q = __udiv_rem(ua, ub, 0);
-    if (neg != 0) { return -q; } else { return q; }
-}
-
-fn __divu(a: i32, b: i32) -> i32 {
-    return __udiv_rem(a, b, 0);
-}
-
-fn __rem(a: i32, b: i32) -> i32 {
-    let neg: i32;
-    let ua: i32;
-    let ub: i32;
-    let r: i32;
-
-    if (b == 0) { return a; }
-    if (a == 0x80000000 && b == -1) { return 0; }
-
-    neg = 0;
-    ua = a;
-    ub = b;
-    if (ua < 0) { ua = -ua; neg = 1; }
-    if (ub < 0) { ub = -ub; }
-
-    r = __udiv_rem(ua, ub, 1);
-    if (neg != 0) { return -r; } else { return r; }
-}
-
-fn __remu(a: i32, b: i32) -> i32 {
-    return __udiv_rem(a, b, 1);
-}
-|}
-
-(* アセンブリ版の標準ライブラリ *)
-let runtime_math_to_im_zbb = {|
-.globl __qmul
-__qmul:
-mul t0, a0, a1
-mulh a0, a0, a1
-srli t0, t0, 16
-slli a0, a0, 16
-or a0, a0, t0
-jalr zero, ra, 0
-
-.globl __sqrt
-__sqrt:
-blez a0, .L_sqrt_zero
-clz t0, a0
-srli t0, t0, 1
-li t2, 23
-sub t2, t2, t0
-li t0, 1
-sll t0, t0, t2
-srai a1, a0, 16
-slli t6, a0, 16
-li t1, 0
-beqz a1, .L_sqrt_small
-.L_sqrt_loop:
-or t3, t1, t0
-mul t4, t3, t3
-mulh t5, t3, t3
-blt t5, a1, .L_sqrt_accept
-bgt t5, a1, .L_sqrt_next
-bltu t6, t4, .L_sqrt_next
-.L_sqrt_accept:
-mv t1, t3
-.L_sqrt_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_loop
-mv a0, t1
-jalr zero, ra, 0
-.L_sqrt_small:
-or t3, t1, t0
-mul t4, t3, t3
-bltu t6, t4, .L_sqrt_small_next
-mv t1, t3
-.L_sqrt_small_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_small
-mv a0, t1
-jalr zero, ra, 0
-.L_sqrt_zero:
-li a0, 0
-jalr zero, ra, 0
-
-.globl __rsqrt
-__rsqrt:
-blez a0, .L_rsqrt_zero
-clz t0, a0
-addi t0, t0, 17
-srli t0, t0, 1
-li t1, 1
-sll t1, t1, t0
-mv a1, a0
-li a0, 0
-lui t2, 0x10
-.L_rsqrt_loop:
-or t3, a0, t1
-mul t4, t3, t3
-mulhu t5, t3, t3
-mulhu t6, t4, a1
-mulhu a2, t5, a1
-mul t5, t5, a1
-add t5, t5, t6
-sltu t6, t5, t6
-add t6, a2, t6
-bnez t6, .L_rsqrt_branch
-bgeu t5, t2, .L_rsqrt_branch
-.L_rsqrt_store:
-mv a0, t3
-.L_rsqrt_next:
-srli t1, t1, 1
-bnez t1, .L_rsqrt_loop
-jalr zero, ra, 0
-.L_rsqrt_branch:
-bne t5, t2, .L_rsqrt_next
-bnez t6, .L_rsqrt_next
-mul t4, t4, a1
-beqz t4, .L_rsqrt_store
-j .L_rsqrt_next
-.L_rsqrt_zero:
-li a0, 0
-jalr zero, ra, 0
-
-.globl __rcp
-__rcp:
-beqz a0, .L_rcp_max
-bltz a0, .L_rcp_neg
-li t0, 2
-bgeu t0, a0, .L_rcp_max
-neg t1, a0
-divu a0, t1, a0
-addi a0, a0, 1
-jalr zero, ra, 0
-.L_rcp_neg:
-neg t1, a0
-li t0, 2
-lui a0, 0x80000
-bgeu t0, t1, .L_rcp_ret
-li a0, -1
-divu a0, a0, t1
-not a0, a0
-jalr zero, ra, 0
-.L_rcp_max:
-lui a0, 0x80000
-addi a0, a0, -1
-.L_rcp_ret:
-jalr zero, ra, 0
-|}
-
-let runtime_math_to_im = {|
-.globl __qmul
-__qmul:
-mul t0, a0, a1
-mulh a0, a0, a1
-srli t0, t0, 16
-slli a0, a0, 16
-or a0, a0, t0
-jalr zero, ra, 0
-
-.globl __sqrt
-__sqrt:
-blez a0, .L_sqrt_zero
-srai a1, a0, 16
-slli t6, a0, 16
-li t1, 0
-beqz a1, .L_sqrt_small_init
-srli t2, a1, 8
-li t0, 0x00080000
-beqz t2, .L_sqrt_loop
-li t0, 0x00800000
-.L_sqrt_loop:
-or t3, t1, t0
-mul t4, t3, t3
-mulh t5, t3, t3
-blt t5, a1, .L_sqrt_accept
-bgt t5, a1, .L_sqrt_next
-bltu t6, t4, .L_sqrt_next
-.L_sqrt_accept:
-mv t1, t3
-.L_sqrt_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_loop
-mv a0, t1
-jalr zero, ra, 0
-.L_sqrt_small_init:
-li t0, 0x00008000
-.L_sqrt_small_loop:
-or t3, t1, t0
-mul t4, t3, t3
-bltu t6, t4, .L_sqrt_small_next
-mv t1, t3
-.L_sqrt_small_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_small_loop
-mv a0, t1
-jalr zero, ra, 0
-.L_sqrt_zero:
-li a0, 0
-jalr zero, ra, 0
-
-.globl __rsqrt
-__rsqrt:
-blez a0, .L_rsqrt_zero
-srli t0, a0, 16
-lui t1, 0x10
-bnez t0, .L_rsqrt_init
-srli t0, a0, 8
-lui t1, 0x100
-bnez t0, .L_rsqrt_init
-lui t1, 0x1000
-.L_rsqrt_init:
-mv a1, a0
-li a0, 0
-lui t2, 0x10
-.L_rsqrt_loop:
-or t3, a0, t1
-mul t4, t3, t3
-mulhu t5, t3, t3
-mulhu t6, t4, a1
-mulhu a2, t5, a1
-mul t5, t5, a1
-add t5, t5, t6
-sltu t6, t5, t6
-add t6, a2, t6
-bnez t6, .L_rsqrt_branch
-bgeu t5, t2, .L_rsqrt_branch
-.L_rsqrt_store:
-mv a0, t3
-.L_rsqrt_next:
-srli t1, t1, 1
-bnez t1, .L_rsqrt_loop
-jalr zero, ra, 0
-.L_rsqrt_branch:
-bne t5, t2, .L_rsqrt_next
-bnez t6, .L_rsqrt_next
-mul t4, t4, a1
-beqz t4, .L_rsqrt_store
-j .L_rsqrt_next
-.L_rsqrt_zero:
-li a0, 0
-jalr zero, ra, 0
-
-.globl __rcp
-__rcp:
-beqz a0, .L_rcp_max
-bltz a0, .L_rcp_neg
-li t0, 2
-bgeu t0, a0, .L_rcp_max
-neg t1, a0
-divu a0, t1, a0
-addi a0, a0, 1
-jalr zero, ra, 0
-.L_rcp_neg:
-neg t1, a0
-li t0, 2
-lui a0, 0x80000
-bgeu t0, t1, .L_rcp_ret
-li a0, -1
-divu a0, a0, t1
-not a0, a0
-jalr zero, ra, 0
-.L_rcp_max:
-lui a0, 0x80000
-addi a0, a0, -1
-.L_rcp_ret:
-jalr zero, ra, 0
-|}
-
-let runtime_math_to_i = {|
+let asm_math_to_i = {|
 .globl __qmul
 __qmul:
 beqz a0, .L_qmul_zero
@@ -1393,65 +1217,74 @@ addi a0, a0, -1
 jalr zero, ra, 0
 |}
 
-let runtime_im_zbb_to_i = {|
-.globl __min
-__min:
-blt a0, a1, .L_min_ret
-mv a0, a1
-.L_min_ret:
-jalr zero, ra, 0
+(* im_zbb -> i *)
+let sig_im_zbb_to_i = [
+  sig_def "__andn"   [I32; I32] I32;
+  sig_def "__orn"    [I32; I32] I32;
+  sig_def "__xnor"   [I32; I32] I32;
+  sig_def "__max"    [I32; I32] I32;
+  sig_def "__maxu"   [I32; I32] I32;
+  sig_def "__min"    [I32; I32] I32;
+  sig_def "__minu"   [I32; I32] I32;
+  sig_def "__clz"    [I32]      I32;
+  sig_def "__sext_b" [I32]      I32;
+  sig_def "__sext_h" [I32]      I32;
+]
 
-.globl __max
-__max:
-bge a0, a1, .L_max_ret
-mv a0, a1
-.L_max_ret:
-jalr zero, ra, 0
+let rq_im_zbb_to_i = {|
+fn __andn(a: i32, b: i32) -> i32 {
+    return a & (b ^ -1);
+}
 
-.globl __minu
-__minu:
-bltu a0, a1, .L_minu_ret
-mv a0, a1
-.L_minu_ret:
-jalr zero, ra, 0
+fn __orn(a: i32, b: i32) -> i32 {
+    return a | (b ^ -1);
+}
 
-.globl __maxu
-__maxu:
-bgeu a0, a1, .L_maxu_ret
-mv a0, a1
-.L_maxu_ret:
-jalr zero, ra, 0
+fn __xnor(a: i32, b: i32) -> i32 {
+    return (a ^ b) ^ -1;
+}
 
-.globl __andn
-__andn:
-not a1, a1
-and a0, a0, a1
-jalr zero, ra, 0
+fn __max(a: i32, b: i32) -> i32 {
+    if (a > b) { return a; } else { return b; }
+}
 
-.globl __orn
-__orn:
-not a1, a1
-or a0, a0, a1
-jalr zero, ra, 0
+fn __maxu(a: i32, b: i32) -> i32 {
+    if (__hw_binop("gtu", a, b)) { return a; } else { return b; }
+}
 
-.globl __xnor
-__xnor:
-xor a0, a0, a1
-not a0, a0
-jalr zero, ra, 0
+fn __min(a: i32, b: i32) -> i32 {
+    if (a < b) { return a; } else { return b; }
+}
 
-.globl __sext_b
-__sext_b:
-slli a0, a0, 24
-srai a0, a0, 24
-jalr zero, ra, 0
+fn __minu(a: i32, b: i32) -> i32 {
+    if (__hw_binop("ltu", a, b)) { return a; } else { return b; }
+}
 
-.globl __sext_h
-__sext_h:
-slli a0, a0, 16
-srai a0, a0, 16
-jalr zero, ra, 0
+fn __clz(x: i32) -> i32 {
+    let n: i32;
+    let y: i32;
 
+    if (x == 0) { return 32; }
+    n = 0;
+    y = x;
+    if (__hw_binop("srl", y, 16) == 0) { n = n + 16; y = y << 16; }
+    if (__hw_binop("srl", y, 24) == 0) { n = n + 8;  y = y << 8;  }
+    if (__hw_binop("srl", y, 28) == 0) { n = n + 4;  y = y << 4;  }
+    if (__hw_binop("srl", y, 30) == 0) { n = n + 2;  y = y << 2;  }
+    if (y >= 0) { n = n + 1; }
+    return n;
+}
+
+fn __sext_b(a: i32) -> i32 {
+    return (a << 24) >> 24;
+}
+
+fn __sext_h(a: i32) -> i32 {
+    return (a << 16) >> 16;
+}
+|}
+
+let asm_clz = {|
 .globl __clz
 __clz:
 beqz a0, .L_clz_zero
@@ -1485,8 +1318,256 @@ jalr zero, ra, 0
 li a0, 32
 jalr zero, ra, 0
 |}
+let asm_im_zbb_to_i = {|
+.globl __andn
+__andn:
+not a1, a1
+and a0, a0, a1
+jalr zero, ra, 0
 
-let runtime_im_to_i = {|
+.globl __orn
+__orn:
+not a1, a1
+or a0, a0, a1
+jalr zero, ra, 0
+
+.globl __xnor
+__xnor:
+xor a0, a0, a1
+not a0, a0
+jalr zero, ra, 0
+
+.globl __max
+__max:
+bge a0, a1, .L_max_ret
+mv a0, a1
+.L_max_ret:
+jalr zero, ra, 0
+
+.globl __maxu
+__maxu:
+bgeu a0, a1, .L_maxu_ret
+mv a0, a1
+.L_maxu_ret:
+jalr zero, ra, 0
+
+.globl __min
+__min:
+blt a0, a1, .L_min_ret
+mv a0, a1
+.L_min_ret:
+jalr zero, ra, 0
+
+.globl __minu
+__minu:
+bltu a0, a1, .L_minu_ret
+mv a0, a1
+.L_minu_ret:
+jalr zero, ra, 0
+|} ^ asm_clz ^ {|
+.globl __sext_b
+__sext_b:
+slli a0, a0, 24
+srai a0, a0, 24
+jalr zero, ra, 0
+
+.globl __sext_h
+__sext_h:
+slli a0, a0, 16
+srai a0, a0, 16
+jalr zero, ra, 0
+|}
+
+(* im -> i *)
+let sig_im_to_i_heavy = [
+  sig_def "__mul"      [I32; I32]      I32;
+  sig_def "__mulhu"    [I32; I32]      I32;
+  sig_def "__udiv_rem" [I32; I32; I32] I32;
+]
+let sig_im_to_i_light = [
+  sig_def "__mulh"   [I32; I32] I32;
+  sig_def "__mulhsu" [I32; I32] I32;
+  sig_def "__div"    [I32; I32] I32;
+  sig_def "__divu"   [I32; I32] I32;
+  sig_def "__rem"    [I32; I32] I32;
+  sig_def "__remu"   [I32; I32] I32;
+]
+let sig_im_to_i = sig_im_to_i_heavy @ sig_im_to_i_light
+
+let rq_im_to_i_heavy = {|
+fn __mul(a: i32, b: i32) -> i32 {
+    let res: i32;
+    let multiplier: i32;
+    let multiplicand: i32;
+
+    if (__hw_binop("ltu", a, b)) {
+        multiplier = a;
+        multiplicand = b;
+    } else {
+        multiplier = b;
+        multiplicand = a;
+    }
+
+    res = 0;
+    while (multiplier != 0) {
+        if ((multiplier & 1) != 0) {
+            res = res + multiplicand;
+        }
+        multiplicand = multiplicand << 1;
+        multiplier = __hw_binop("srl", multiplier, 1);
+    }
+    return res;
+}
+
+fn __mulhu(a: i32, b: i32) -> i32 {
+    let a_lo: i32;
+    let a_hi: i32;
+    let b_lo: i32;
+    let b_hi: i32;
+    let p0: i32;
+    let p1: i32;
+    let p2: i32;
+    let p3: i32;
+    let mid1: i32;
+    let carry1: i32;
+    let mid2: i32;
+    let carry2: i32;
+
+    a_hi = __hw_binop("srl", a, 16);
+    b_hi = __hw_binop("srl", b, 16);
+    if (a_hi == 0 && b_hi == 0) { return 0; }
+
+    a_lo = a & 0xFFFF;
+    b_lo = b & 0xFFFF;
+    p0 = __mul(a_lo, b_lo);
+
+    if (a_hi == 0) {
+        p1 = __mul(a_lo, b_hi);
+        return __hw_binop("srl", p1 + __hw_binop("srl", p0, 16), 16);
+    }
+    if (b_hi == 0) {
+        p2 = __mul(a_hi, b_lo);
+        return __hw_binop("srl", p2 + __hw_binop("srl", p0, 16), 16);
+    }
+
+    p1 = __mul(a_lo, b_hi);
+    p2 = __mul(a_hi, b_lo);
+    p3 = __mul(a_hi, b_hi);
+
+    mid1 = p1 + __hw_binop("srl", p0, 16);
+    carry1 = 0;
+    if (__hw_binop("ltu", mid1, p1)) { carry1 = 0x10000; }
+
+    mid2 = mid1 + p2;
+    carry2 = 0;
+    if (__hw_binop("ltu", mid2, mid1)) { carry2 = 0x10000; }
+
+    return p3 + __hw_binop("srl", mid2, 16) + carry1 + carry2;
+}
+
+fn __udiv_rem(n: i32, d: i32, is_rem: i32) -> i32 {
+    let shift: i32;
+    let d_shifted: i32;
+    let bit: i32;
+    let q: i32;
+    let r: i32;
+
+    if (d == 0) {
+        if (is_rem != 0) { return n; } else { return -1; }
+    }
+    if (__hw_binop("ltu", n, d)) {
+        if (is_rem != 0) { return n; } else { return 0; }
+    }
+    if (n == d) {
+        if (is_rem != 0) { return 0; } else { return 1; }
+    }
+
+    shift = clz(d) - clz(n);
+    d_shifted = d << shift;
+    bit = 1 << shift;
+    q = 0;
+    r = n;
+    while (bit != 0 && r != 0) {
+        if (__hw_binop("geu", r, d_shifted)) {
+            r = r - d_shifted;
+            q = q | bit;
+        }
+        d_shifted = __hw_binop("srl", d_shifted, 1);
+        bit = __hw_binop("srl", bit, 1);
+    }
+    if (is_rem != 0) { return r; } else { return q; }
+}
+|}
+
+let rq_im_to_i_light = {|
+fn __mulh(a: i32, b: i32) -> i32 {
+    let hi: i32;
+
+    hi = __mulhu(a, b);
+    if (a < 0) { hi = hi - b; }
+    if (b < 0) { hi = hi - a; }
+    return hi;
+}
+
+fn __mulhsu(a: i32, b: i32) -> i32 {
+    let hi: i32;
+
+    hi = __mulhu(a, b);
+    if (a < 0) { hi = hi - b; }
+    return hi;
+}
+
+fn __div(a: i32, b: i32) -> i32 {
+    let neg: i32;
+    let ua: i32;
+    let ub: i32;
+    let q: i32;
+
+    if (b == 0) { return -1; }
+    // INT32_MIN / -1 のオーバーフロー処理
+    if (a == 0x80000000 && b == -1) { return 0x80000000; }
+
+    neg = 0;
+    ua = a;
+    ub = b;
+    if (ua < 0) { ua = -ua; neg = neg ^ 1; }
+    if (ub < 0) { ub = -ub; neg = neg ^ 1; }
+
+    q = __udiv_rem(ua, ub, 0);
+    if (neg != 0) { return -q; } else { return q; }
+}
+
+fn __divu(a: i32, b: i32) -> i32 {
+    return __udiv_rem(a, b, 0);
+}
+
+fn __rem(a: i32, b: i32) -> i32 {
+    let neg: i32;
+    let ua: i32;
+    let ub: i32;
+    let r: i32;
+
+    if (b == 0) { return a; }
+    if (a == 0x80000000 && b == -1) { return 0; }
+
+    neg = 0;
+    ua = a;
+    ub = b;
+    if (ua < 0) { ua = -ua; neg = 1; }
+    if (ub < 0) { ub = -ub; }
+
+    r = __udiv_rem(ua, ub, 1);
+    if (neg != 0) { return -r; } else { return r; }
+}
+
+fn __remu(a: i32, b: i32) -> i32 {
+    return __udiv_rem(a, b, 1);
+}
+|}
+
+let rq_im_to_i = rq_im_to_i_heavy ^ rq_im_to_i_light
+
+let asm_im_to_i_heavy = {|
 .globl __mul
 __mul:
 bltu a0, a1, .L_mul_init
@@ -1565,31 +1646,6 @@ add a0, a0, t6
 srli a0, a0, 16
 jalr zero, a6, 0
 
-.globl __mulh
-__mulh:
-mv a7, ra
-mv a4, a0
-mv a5, a1
-jal ra, __mulhu
-bgez a4, .L_mulh_chk_b
-sub a0, a0, a5
-.L_mulh_chk_b:
-bgez a5, .L_mulh_ret
-sub a0, a0, a4
-.L_mulh_ret:
-jalr zero, a7, 0
-
-.globl __mulhsu
-__mulhsu:
-mv a7, ra
-mv a4, a0
-mv a5, a1
-jal ra, __mulhu
-bgez a4, .L_mulhsu_ret
-sub a0, a0, a5
-.L_mulhsu_ret:
-jalr zero, a7, 0
-
 .L_udiv_rem:
 beqz a1, .L_udiv_zero
 bltu a0, a1, .L_udiv_lt
@@ -1631,15 +1687,38 @@ li a0, 1
 li a1, 0
 jalr zero, ra, 0
 
-.globl __divu
-__divu:
-j .L_udiv_rem
-
-.globl __remu
-__remu:
+.globl __udiv_rem
+__udiv_rem:
+beqz a2, .L_udiv_rem
 mv a7, ra
 jal ra, .L_udiv_rem
 mv a0, a1
+jalr zero, a7, 0
+|}
+let asm_im_to_i_light = {|
+.globl __mulh
+__mulh:
+mv a7, ra
+mv a4, a0
+mv a5, a1
+jal ra, __mulhu
+bgez a4, .L_mulh_chk_b
+sub a0, a0, a5
+.L_mulh_chk_b:
+bgez a5, .L_mulh_ret
+sub a0, a0, a4
+.L_mulh_ret:
+jalr zero, a7, 0
+
+.globl __mulhsu
+__mulhsu:
+mv a7, ra
+mv a4, a0
+mv a5, a1
+jal ra, __mulhu
+bgez a4, .L_mulhsu_ret
+sub a0, a0, a5
+.L_mulhsu_ret:
 jalr zero, a7, 0
 
 .globl __div
@@ -1664,6 +1743,10 @@ jalr zero, a7, 0
 li a0, -1
 jalr zero, ra, 0
 
+.globl __divu
+__divu:
+j .L_udiv_rem
+
 .globl __rem
 __rem:
 beqz a1, .L_rem_zero
@@ -1684,4 +1767,83 @@ neg a0, a0
 jalr zero, a7, 0
 .L_rem_zero:
 jalr zero, ra, 0
+
+.globl __remu
+__remu:
+mv a7, ra
+jal ra, .L_udiv_rem
+mv a0, a1
+jalr zero, a7, 0
 |}
+let asm_im_to_i = asm_im_to_i_heavy ^ asm_im_to_i_light
+
+(* 標準ライブラリの構成 *)
+type stdlib = {
+  rq : string;
+  asm : string;
+  sigs : builtin_def list;
+}
+
+let make_stdlib (cfg : Target.stdlib_config) : stdlib =
+  let accel = cfg.Target.target.Target.accel in
+  let march = cfg.Target.target.Target.march in
+  let use_rq =
+    match cfg.Target.mode with
+    | Target.Auto -> cfg.Target.opt_level >= 3 && march <> Target.I
+    | Target.Rq -> true
+    | Target.Asm -> false
+  in
+  let rq_custom, asm, sigs =
+    if use_rq then
+      let rq =
+        match accel, march with
+        | Target.Off, Target.I -> rq_im_to_i ^ rq_im_zbb_to_i ^ rq_math_to_i
+        | Target.Off, Target.Im -> rq_im_zbb_to_i ^ rq_math_to_im
+        | Target.Off, Target.Im_zbb -> rq_math_to_im_zbb
+        | _, Target.I -> rq_im_to_i ^ rq_im_zbb_to_i
+        | _, Target.Im -> rq_im_zbb_to_i
+        | _, Target.Im_zbb -> ""
+      in
+      (rq, "", [])
+    else if cfg.Target.do_inline then
+      match accel, march with
+      | Target.Off, Target.I ->
+          (rq_im_to_i_light ^ rq_im_zbb_to_i,
+           asm_clz ^ asm_im_to_i_heavy ^ asm_math_to_i,
+                     sig_im_to_i_heavy @ sig_math_to_i)
+      | Target.Off, Target.Im ->
+          (rq_im_zbb_to_i ^ rq_math_to_im_light,
+           asm_math_to_im_heavy,
+           sig_math_to_im_heavy)
+      | Target.Off, Target.Im_zbb ->
+          (rq_math_to_im_zbb_light,
+           asm_math_to_im_zbb_heavy,
+           sig_math_to_im_zbb_heavy)
+      | _, Target.I ->
+          (rq_im_to_i_light ^ rq_im_zbb_to_i,
+           asm_clz ^ asm_im_to_i_heavy,
+                     sig_im_to_i_heavy)
+      | _, Target.Im ->
+          (rq_im_zbb_to_i, "", [])
+      | _, Target.Im_zbb -> ("", "", [])
+    else
+      match accel, march with
+      | Target.Off, Target.I ->
+          ("",
+           asm_im_to_i ^ asm_im_zbb_to_i ^ asm_math_to_i,
+           sig_im_to_i @ sig_im_zbb_to_i @ sig_math_to_i)
+      | Target.Off, Target.Im ->
+          ("",
+           asm_im_zbb_to_i ^ asm_math_to_im,
+           sig_im_zbb_to_i @ sig_math_to_im)
+      | Target.Off, Target.Im_zbb ->
+          ("", asm_math_to_im_zbb, sig_math_to_im_zbb)
+      | _, Target.I ->
+          ("",
+           asm_im_to_i ^ asm_im_zbb_to_i,
+           sig_im_to_i @ sig_im_zbb_to_i)
+      | _, Target.Im ->
+          ("", asm_im_zbb_to_i, sig_im_zbb_to_i)
+      | _, Target.Im_zbb -> ("", "", [])
+  in
+  { rq = rq_custom ^ rq_default; asm; sigs }

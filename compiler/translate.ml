@@ -280,7 +280,7 @@ let compile (ctx : Semant.context) : Ir.program =
       (* 一般の呼び出し *)
       | Call (n, args) ->
           let srcs = map_ltr expr args in
-          (match Builtins.lookup n with
+          (match Builtins.lookup ~runtime:ctx.Semant.runtime_sigs n with
            | Some b ->
                (* builtins *)
                (match b.kind, srcs with
@@ -301,6 +301,17 @@ let compile (ctx : Semant.context) : Ir.program =
                 | B_AccelHit, [vox; voy; voz; vdx; vdy; vdz; vtmin; vtmax] ->
                     let d = fresh 1 in
                     emit_i (Ir.AccelHit (d, vox, voy, voz, vdx, vdy, vdz, vtmin, vtmax));
+                    d
+                | B_Runtime, _ ->
+                    let flat =
+                      List.concat
+                        (List.map2
+                           (fun ty s -> List.init (words_of ty) (fun i -> s + i))
+                           b.Builtins.param_types srcs)
+                    in
+                    let w = words_of b.Builtins.ret_type in
+                    let d = fresh w in
+                    emit_i (Ir.Call (List.init w (fun i -> d + i), n, flat));
                     d
                 | _ -> invalid_arg ("translate: builtin arity mismatch for " ^ n))
            | None ->
