@@ -1,6 +1,6 @@
-# RayQ 言語仕様 v1.7
+# RayQ 言語仕様 v1.9
 
-RaySC-V プロジェクト / 2026-11-25
+RaySC-V プロジェクト / 2026-12-07
 
 コンパイラ: `rayqc` / ターゲット: RV32IM + custom-0 (Artix-7, ベアメタル)
 
@@ -122,8 +122,8 @@ static inline uint32_t i32_rem(uint32_t a, uint32_t b) {
 - **予約語**: `bool i32 q16 vec3 void const struct fn let if else while for in break continue return true false`
 - **整数**: 10 進 `0|[1-9][0-9]*`、16 進 `0x[0-9a-fA-F]+` (`0xFFFFFFFF` まで。raw ビット列として受理する)。
 - **q16 小数**: `[0-9]+\.[0-9]+`。`raw = round_ties_to_even(P × 65536 / 10^K)`。浮動小数点は使わず、任意精度整数で計算する。
-- **文字**: `'a'`, `'\n'` などで、型は `i32` (ASCII コード)。エスケープは `\n \\ \' \0` のみ。
-- **文字列**: `"..."` は `print` の唯一の引数としてのみ書ける。エスケープは `\n \\ \" \0`。
+- **文字**: `'a'`, `'\n'` などで、型は `i32` (ASCII コード)。エスケープは `\n \r \t \\ \' \0`。
+- **文字列**: `"..."` は `print` の唯一の引数としてのみ書ける。エスケープは `\n \r \t \\ \" \' \0`。
   - 各文字列リテラルは、文字とエスケープをバイト列に変換した後、**末尾に暗黙の `0x00` を 1 バイト付加して** 定数データ領域に置く。
   - 文字列データの直後に別のデータを置くときは、4 バイト境界に揃える。
 - **範囲検査**: 単項 `-` と直後の数値リテラルは先に 1 つの定数に畳み込み、その後で範囲を検査する。
@@ -149,8 +149,8 @@ Program     ::= TopLevel* ;
 TopLevel    ::= ConstDecl | StructDecl | FuncDecl ;
 
 ConstDecl   ::= "const" IDENT ":" Type "=" ConstInit ";" ;
-ConstInit       ::= "-"? (INT_LIT | Q16_LIT | CHAR_LIT) | BOOL_LIT
-                  | "vec3" "(" ConstInit "," ConstInit "," ConstInit ","? ")"
+ConstInit       ::= "-"? (INT_LIT | Q16_LIT) | CHAR_LIT | BOOL_LIT
+                  | "vec3" "(" ConstInit "," ConstInit "," ConstInit ")"
                   | IDENT "(" ConstInitList ")"        /* 構造体 */
                   | "[" ConstInitList "]" ;            /* 配列 */
 
