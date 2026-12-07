@@ -54,6 +54,66 @@ let eval_un op (a : int32) : int32 =
   | QRsqrt -> qrsqrt a
   | QRcp   -> qrcp a
 
+(* 二項演算の簡約 (両辺定数 / 同一 vreg / 片側定数) *)
+let simplify_bin op d a c va vc =
+  match va, vc with
+  | Some x, Some y -> Const (d, eval_bin op x y)
+  | _ when a = c ->
+      (match op with
+       | Sub | Xor | Slt | Sltu | Ne | Lt | Gt | Ltu | Gtu | Andn -> Const (d, 0l)
+       | Eq | Le | Ge | Leu | Geu -> Const (d, 1l)
+       | Orn | Xnor -> Const (d, -1l)
+       | Or | And | Max | Maxu | Min | Minu -> Move (d, a)
+       | _ -> Bin (op, d, a, c))
+  | None, Some y ->
+      (match op, y with
+       | (Add | Sub | Xor | Or | Andn | Maxu), 0l -> Move (d, a)
+       | (And | Sltu | Ltu | Mul | Minu | QMul), 0l -> Const (d, 0l)
+       | Geu, 0l -> Const (d, 1l)
+       | (Mul | Div | Divu), 1l -> Move (d, a)
+       | (Rem | Remu), 1l -> Const (d, 0l)
+       | (Or | Maxu), -1l -> Const (d, -1l)
+       | (And | Orn | Xnor | Minu), -1l -> Move (d, a)
+       | Leu, -1l -> Const (d, 1l)
+       | (Gtu | Rem | Andn), -1l -> Const (d, 0l)
+       | (Mul | Div), -1l -> Un (Neg, d, a)
+       | QMul, 65536l -> Move (d, a)
+       | QMul, -65536l -> Un (Neg, d, a)
+       | (Slt | Lt), k when k = Int32.min_int -> Const (d, 0l)
+       | Le, k when k = Int32.max_int -> Const (d, 1l)
+       | Gt, k when k = Int32.max_int -> Const (d, 0l)
+       | Ge, k when k = Int32.min_int -> Const (d, 1l)
+       | Max, k when k = Int32.max_int -> Const (d, Int32.max_int)
+       | Max, k when k = Int32.min_int -> Move (d, a)
+       | Min, k when k = Int32.min_int -> Const (d, Int32.min_int)
+       | Min, k when k = Int32.max_int -> Move (d, a)
+       | (Sll | Srl | Sra), k when Int32.logand k 31l = 0l -> Move (d, a)
+       | _ -> Bin (op, d, a, c))
+  | Some x, None ->
+      (match op, x with
+       | (Add | Xor | Or | Maxu), 0l -> Move (d, c)
+       | Sub, 0l -> Un (Neg, d, c)
+       | (And | Sll | Srl | Sra | Gtu | Mul | Andn | Minu | QMul), 0l -> Const (d, 0l)
+       | Leu, 0l -> Const (d, 1l)
+       | Mul, 1l -> Move (d, c)
+       | (Or | Sra | Orn | Maxu), -1l -> Const (d, -1l)
+       | (And | Xnor | Minu), -1l -> Move (d, c)
+       | Mul, -1l -> Un (Neg, d, c)
+       | (Sltu | Ltu), -1l -> Const (d, 0l)
+       | Geu, -1l -> Const (d, 1l)
+       | QMul, 65536l -> Move (d, c)
+       | QMul, -65536l -> Un (Neg, d, c)
+       | (Slt | Lt), k when k = Int32.max_int -> Const (d, 0l)
+       | Le, k when k = Int32.min_int -> Const (d, 1l)
+       | Gt, k when k = Int32.min_int -> Const (d, 0l)
+       | Ge, k when k = Int32.max_int -> Const (d, 1l)
+       | Max, k when k = Int32.max_int -> Const (d, Int32.max_int)
+       | Max, k when k = Int32.min_int -> Move (d, c)
+       | Min, k when k = Int32.min_int -> Const (d, Int32.min_int)
+       | Min, k when k = Int32.max_int -> Move (d, c)
+       | _ -> Bin (op, d, a, c))
+  | None, None -> Bin (op, d, a, c)
+
 (*命令iが読むvregをfで置きかえる(書くvregはそのまま)*)
 let subst_uses f (i : instr) : instr =
   match i with
@@ -91,9 +151,7 @@ let fold_block (b : block) : block =
       | Some n -> Const (d, n) 
       | None -> i)
     | Bin (op, d, a, c) ->
-      (match value a, value c with
-      | Some x, Some y -> Const (d, eval_bin op x y)
-      | _ -> i)
+      simplify_bin op d a c (value a) (value c)
     | Un (op, d, a) -> 
       (match value a with
       | Some x -> Const (d, eval_un op x)
