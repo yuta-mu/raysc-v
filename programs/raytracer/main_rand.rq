@@ -1,0 +1,679 @@
+const WIDTH: i32 = 320;
+const HEIGHT: i32 = 180;
+const SAMPLES_PER_PIXEL: i32 = 100;
+const MAX_DEPTH: i32 = 20;
+const NUM_SPHERES: i32 = 64;
+
+const Q_INF: q16 = 32767.0;
+const Q_PI: q16 = 3.141592653589793;
+const Q_EPS: q16 = 0.00390625;
+const Q_NEAR_ZERO: q16 = 0.0005;
+const Q_UNIT_MIN_LENSQ: q16 = 0.01;
+const ULP: q16 = 0.0000152587890625;
+
+const MAT_LAMBERTIAN: i32 = 0;
+const MAT_METAL: i32 = 1;
+const MAT_DIELECTRIC: i32 = 2;
+
+const SPHERE_X: [q16; 64] = [
+    0.00, -4.00, 4.00, -5.68, 6.86, -7.90, 6.19, -8.13,
+    -3.54, 7.53, -6.02, 1.48, -0.44, 7.84, 7.96, -7.17,
+    -3.50, -4.94, 5.71, -7.55, -4.70, 3.31, 7.07, 1.08,
+    8.13, 5.08, -1.92, -7.83, 4.38, -1.02, 8.38, 6.15,
+    -5.80, -0.17, -4.10, 1.01, 0.61, -1.43, -3.83, 6.02,
+    2.36, 4.13, -2.05, 9.00, 1.93, -2.26, -4.48, -1.12,
+    3.47, -2.06, -5.37, 6.57, 8.94, 5.16, 7.21, -6.80,
+    0.95, -2.54, -6.16, -8.42, 7.48, -7.67, 0.35, -7.26
+];
+
+const SPHERE_Y: [q16; 64] = [
+    1.00, 1.00, 1.00, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20
+];
+
+const SPHERE_Z: [q16; 64] = [
+    0.00, 0.00, 0.00, -3.72, 3.37, -0.49, -0.04, -2.10,
+    1.71, 1.77, 0.66, 1.55, 2.15, -0.29, 1.13, 2.23,
+    3.07, -1.37, 1.48, 0.94, 1.25, -1.03, -3.62, -1.13,
+    -3.04, 0.61, -0.43, 2.91, 1.72, 2.72, 2.52, -1.04,
+    1.68, -1.50, -3.27, -2.68, 2.69, 0.39, -1.97, 3.76,
+    -0.42, -2.13, 3.52, -3.38, 3.07, -2.64, 3.58, 1.67,
+    2.92, 2.73, -2.22, 1.91, 0.73, -0.59, 2.52, -1.17,
+    -3.45, 0.00, -0.35, -3.22, -2.21, -3.01, 3.71, -2.18
+];
+
+const SPHERE_R: [q16; 64] = [
+    1.00, 1.00, 1.00, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+    0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20
+];
+
+const SPHERE_R2: [q16; 64] = [
+    1.00, 1.00, 1.00, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04,
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04
+];
+
+const SPHERE_MAT: [i32; 64] = [
+    2, 0, 1, 2, 1, 0, 2, 0,
+    0, 1, 0, 2, 2, 1, 0, 2,
+    0, 0, 1, 0, 1, 0, 2, 1,
+    0, 1, 1, 0, 1, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 2, 1,
+    1, 0, 0, 0, 1, 0, 1, 0,
+    0, 0, 0, 2, 0, 0, 0, 0,
+    0, 1, 0, 0, 0, 2, 0, 0
+];
+
+const SPHERE_AR: [q16; 64] = [
+    1.00, 0.50, 0.80, 1.00, 0.87, 0.09, 1.00, 0.15,
+    0.86, 0.37, 0.87, 1.00, 1.00, 0.95, 0.11, 1.00,
+    0.88, 0.13, 0.28, 0.10, 0.40, 0.28, 1.00, 0.86,
+    0.16, 0.42, 0.34, 0.43, 0.46, 0.86, 0.65, 0.13,
+    0.86, 0.05, 0.77, 0.05, 0.66, 0.62, 1.00, 0.92,
+    0.83, 0.87, 0.93, 0.06, 0.56, 0.49, 0.73, 0.85,
+    0.90, 0.71, 0.54, 1.00, 0.25, 0.85, 0.93, 0.64,
+    0.82, 0.93, 0.30, 0.89, 0.95, 1.00, 0.07, 0.06
+];
+
+const SPHERE_AG: [q16; 64] = [
+    1.00, 0.90, 0.70, 1.00, 0.46, 0.09, 1.00, 0.90,
+    0.83, 0.90, 0.69, 1.00, 1.00, 0.46, 0.94, 1.00,
+    0.10, 0.87, 0.87, 0.87, 0.89, 0.06, 1.00, 0.82,
+    0.90, 0.95, 0.94, 0.16, 0.50, 0.09, 0.88, 0.85,
+    0.42, 0.82, 0.87, 0.86, 0.07, 0.92, 1.00, 0.61,
+    0.91, 0.06, 0.13, 0.87, 0.93, 0.05, 0.30, 0.06,
+    0.64, 0.90, 0.07, 1.00, 0.89, 0.09, 0.87, 0.93,
+    0.88, 0.29, 0.88, 0.05, 0.09, 1.00, 0.96, 0.24
+];
+
+const SPHERE_AB: [q16; 64] = [
+    1.00, 1.00, 0.60, 1.00, 0.47, 0.90, 1.00, 0.23,
+    0.07, 0.49, 0.06, 1.00, 1.00, 0.90, 0.51, 1.00,
+    0.15, 0.65, 0.88, 0.16, 0.81, 0.92, 1.00, 0.36,
+    0.74, 0.75, 0.60, 0.87, 0.95, 0.95, 0.10, 0.20,
+    0.58, 0.93, 0.08, 0.44, 0.91, 0.07, 1.00, 0.46,
+    0.42, 0.31, 0.37, 0.71, 0.46, 0.89, 0.91, 0.61,
+    0.09, 0.14, 0.89, 1.00, 0.09, 0.05, 0.09, 0.09,
+    0.08, 0.60, 0.04, 0.23, 0.37, 1.00, 0.87, 0.86
+];
+
+const SPHERE_PARAM: [q16; 64] = [
+    1.50, 0.00, 0.00, 1.50, 0.14, 0.00, 1.50, 0.00,
+    0.00, 0.05, 0.00, 1.50, 1.50, 0.04, 0.00, 1.50,
+    0.00, 0.00, 0.14, 0.00, 0.15, 0.00, 1.50, 0.12,
+    0.00, 0.16, 0.16, 0.00, 0.08, 0.00, 0.00, 0.00,
+    0.09, 0.00, 0.00, 0.00, 0.00, 0.00, 1.50, 0.14,
+    0.05, 0.00, 0.00, 0.00, 0.02, 0.00, 0.01, 0.00,
+    0.00, 0.00, 0.00, 1.50, 0.00, 0.00, 0.00, 0.00,
+    0.00, 0.14, 0.00, 0.00, 0.00, 1.50, 0.00, 0.00
+];
+
+struct Ray {
+    o: vec3,
+    d: vec3,
+}
+
+struct HitRecord {
+    hit: i32,
+    p: vec3,
+    normal: vec3,
+    t: q16,
+    front_face: i32,
+    mat_kind: i32,
+    albedo: vec3,
+    fuzz_or_ref_idx: q16,
+}
+
+struct Camera {
+    center: vec3,
+    viewport_upper_left: vec3,
+    viewport_u: vec3,
+    viewport_v: vec3,
+    defocus_disk_u: vec3,
+    defocus_disk_v: vec3,
+    use_defocus: i32,
+}
+
+struct ScatterResult {
+    did_scatter: i32,
+    attenuation: vec3,
+    scattered: Ray,
+}
+
+fn ratio_i32(n: i32, d: i32) -> q16 {
+    return ULP * ((n << 16) / d);
+}
+
+fn degrees_to_radians(degrees: q16) -> q16 {
+    return (degrees * Q_PI) * rcp(q16(180));
+}
+
+fn q_tan_small(x: q16) -> q16 {
+    let x2: q16;
+    let x3: q16;
+    let x5: q16;
+    let term1: q16;
+    let term2: q16;
+    x2 = x * x;
+    x3 = x2 * x;
+    x5 = x3 * x2;
+    term1 = x3 * rcp(q16(3));
+    term2 = (2.0 * x5) * rcp(q16(15));
+    return x + term1 + term2;
+}
+
+fn vec3_cross(a: vec3, b: vec3) -> vec3 {
+    return vec3(
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    );
+}
+
+fn vec3_unit(v: vec3) -> vec3 {
+    let lensq: q16;
+    lensq = v <.> v;
+    if (lensq <= 0.0) {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    return v * rsqrt(lensq);
+}
+
+fn vec3_unit_big(v: vec3) -> vec3 {
+    let m: q16;
+    let sh: i32;
+    let s: vec3;
+    m = qabs(v.x) | qabs(v.y) | qabs(v.z);
+    sh = max(15 - qclz(m), 0);
+    s = v >> sh;
+    if ((s <.> s) > 2.0) {
+        s = s * 0.5;
+        if ((s <.> s) > 2.0) {
+            s = s * 0.5;
+        }
+    }
+    return vec3_unit(s);
+}
+
+fn vec3_near_zero(v: vec3) -> i32 {
+    if (qabs(v.x) >= Q_NEAR_ZERO) {
+        return 0;
+    }
+    if (qabs(v.y) >= Q_NEAR_ZERO) {
+        return 0;
+    }
+    if (qabs(v.z) >= Q_NEAR_ZERO) {
+        return 0;
+    }
+    return 1;
+}
+
+fn vec3_reflect(v: vec3, n: vec3) -> vec3 {
+    return v - n * (2.0 * (v <.> n));
+}
+
+fn vec3_refract(uv: vec3, n: vec3, ratio: q16) -> vec3 {
+    let cos_theta: q16;
+    let r_out_perp: vec3;
+    let perp_len2: q16;
+    let parallel_mag: q16;
+    cos_theta = qmin((-uv) <.> n, 1.0);
+    r_out_perp = (uv + n * cos_theta) * ratio;
+    perp_len2 = r_out_perp <.> r_out_perp;
+    parallel_mag = sqrt(qabs(1.0 - perp_len2));
+    return r_out_perp + n * (-parallel_mag);
+}
+
+fn random_unit_vector() -> vec3 {
+    let rx: q16;
+    let ry: q16;
+    let rz: q16;
+    let sample: vec3;
+    let lensq: q16;
+    for attempt in 0..64 {
+        rx = qrands();
+        ry = qrands();
+        rz = qrands();
+        sample = vec3(rx, ry, rz);
+        lensq = sample <.> sample;
+        if (lensq >= Q_UNIT_MIN_LENSQ && lensq <= 1.0) {
+            return sample * rsqrt(lensq);
+        }
+    }
+    return vec3(0.0, 1.0, 0.0);
+}
+
+fn random_in_unit_disk() -> vec3 {
+    let rx: q16;
+    let ry: q16;
+    let p: vec3;
+    for attempt in 0..64 {
+        rx = qrands();
+        ry = qrands();
+        p = vec3(rx, ry, 0.0);
+        if ((p <.> p) < 1.0) {
+            return p;
+        }
+    }
+    return vec3(0.0, 0.0, 0.0);
+}
+
+fn make_ray(origin: vec3, direction: vec3) -> Ray {
+    let ray: Ray;
+    ray.o = origin;
+    ray.d = vec3_unit(direction);
+    return ray;
+}
+
+fn ray_at(ray: Ray, t: q16) -> vec3 {
+    return ray.o + ray.d * t;
+}
+
+// 地面の交差距離判定のみ (当たれば root, 外れれば Q_INF)
+fn hit_ground_t(ray: Ray, t_min: q16, t_max: q16) -> q16 {
+    let os: vec3;
+    let bs: q16;
+    let ks: q16;
+    let disc: q16;
+    let tau: q16;
+    let root: q16;
+
+    os = ray.o * 0.125;
+    bs = (os <.> ray.d) + 125.0 * ray.d.y;
+    if (bs >= 0.0) {
+        return Q_INF;
+    }
+    ks = (os <.> os) + 31.25 * ray.o.y;
+    disc = bs * bs - ks;
+    if (disc < 0.0) {
+        return Q_INF;
+    }
+    tau = -bs - sqrt(disc);
+    root = tau * 8.0;
+    if (root <= t_min || root >= t_max) {
+        return Q_INF;
+    }
+    return root;
+}
+
+// 地面が最前面と確定したときだけ呼ばれる法線・マテリアル構築
+fn hit_ground_record(ray: Ray, t: q16) -> HitRecord {
+    let rec: HitRecord;
+    let p: vec3;
+
+    p = ray_at(ray, t);
+    rec.hit = 1;
+    rec.t = t;
+    rec.p = p;
+    rec.normal = vec3_unit(vec3(
+        p.x * 0.001,
+        1.0 + p.y * 0.001,
+        p.z * 0.001
+    ));
+    rec.front_face = 1;
+    rec.mat_kind = MAT_LAMBERTIAN;
+    rec.albedo = vec3(0.5, 0.5, 0.5);
+    rec.fuzz_or_ref_idx = 0.0;
+    return rec;
+}
+
+// 球の交差距離判定のみ (bit-exact な早期深度カリング付き)
+fn hit_sphere_t(index: i32, ray: Ray, t_min: q16, t_max: q16) -> q16 {
+    let center: vec3;
+    let radius: q16;
+    let oc: vec3;
+    let b: q16;
+    let perp: vec3;
+    let disc: q16;
+    let sqrtd: q16;
+    let root: q16;
+
+    center = vec3(SPHERE_X[index], SPHERE_Y[index], SPHERE_Z[index]);
+    radius = SPHERE_R[index];
+
+    oc = ray.o - center;
+    b = oc <.> ray.d;
+
+    // 進行方向の背後、または球の最前面 (-b - radius) が既に t_max 以上の場合は即棄却
+    if (b >= radius || (-b - radius) >= t_max) {
+        return Q_INF;
+    }
+
+    perp = oc - ray.d * b;
+    if (qabs(perp.x) > radius || qabs(perp.y) > radius || qabs(perp.z) > radius) {
+        return Q_INF;
+    }
+
+    disc = SPHERE_R2[index] - (perp <.> perp);
+    if (disc < 0.0) {
+        return Q_INF;
+    }
+
+    sqrtd = sqrt(disc);
+    root = -b - sqrtd;
+    if (root <= t_min || root >= t_max) {
+        if (SPHERE_MAT[index] != MAT_DIELECTRIC) {
+            return Q_INF;
+        }
+        root = -b + sqrtd;
+        if (root <= t_min || root >= t_max) {
+            return Q_INF;
+        }
+    }
+    return root;
+}
+
+// 最前面の球が確定したときだけ呼ばれる法線・マテリアル構築
+fn hit_sphere_record(index: i32, ray: Ray, t: q16) -> HitRecord {
+    let rec: HitRecord;
+    let center: vec3;
+    let radius: q16;
+    let n: vec3;
+
+    center = vec3(SPHERE_X[index], SPHERE_Y[index], SPHERE_Z[index]);
+    radius = SPHERE_R[index];
+
+    n = vec3_unit(ray_at(ray, t) - center);
+    rec.hit = 1;
+    rec.t = t;
+    rec.p = center + n * radius;
+    if ((ray.d <.> n) < 0.0) {
+        rec.front_face = 1;
+        rec.normal = n;
+    } else {
+        rec.front_face = 0;
+        rec.normal = -n;
+    }
+    rec.mat_kind = SPHERE_MAT[index];
+    rec.albedo = vec3(SPHERE_AR[index], SPHERE_AG[index], SPHERE_AB[index]);
+    rec.fuzz_or_ref_idx = SPHERE_PARAM[index];
+    return rec;
+}
+
+// シーン交差判定 (将来アクセラレータ化する際はループ部分を置き換えるだけで完結)
+fn world_hit(ray: Ray, t_min: q16, t_max: q16) -> HitRecord {
+    let closest: q16;
+    let best_index: i32;
+    let temp_t: q16;
+    let miss_rec: HitRecord;
+
+    closest = t_max;
+    best_index = -1;
+
+    temp_t = hit_ground_t(ray, t_min, closest);
+    if (temp_t < closest) {
+        closest = temp_t;
+        best_index = NUM_SPHERES;
+    }
+
+    for i in 0..NUM_SPHERES {
+        temp_t = hit_sphere_t(i, ray, t_min, closest);
+        if (temp_t < closest) {
+            closest = temp_t;
+            best_index = i;
+        }
+    }
+
+    if (best_index == NUM_SPHERES) {
+        return hit_ground_record(ray, closest);
+    }
+    if (best_index >= 0) {
+        return hit_sphere_record(best_index, ray, closest);
+    }
+
+    miss_rec.hit = 0;
+    miss_rec.p = vec3(0.0, 0.0, 0.0);
+    miss_rec.normal = vec3(0.0, 0.0, 0.0);
+    miss_rec.t = 0.0;
+    miss_rec.front_face = 0;
+    miss_rec.mat_kind = 0;
+    miss_rec.albedo = vec3(0.0, 0.0, 0.0);
+    miss_rec.fuzz_or_ref_idx = 0.0;
+    return miss_rec;
+}
+
+fn schlick_reflectance(cosine: q16, refraction_index: q16) -> q16 {
+    let r0_base: q16;
+    let r0: q16;
+    let one_minus_cos: q16;
+    let c2: q16;
+    let c4: q16;
+    let c5: q16;
+    r0_base = (1.0 - refraction_index) * rcp(1.0 + refraction_index);
+    r0 = r0_base * r0_base;
+    one_minus_cos = 1.0 - cosine;
+    c2 = one_minus_cos * one_minus_cos;
+    c4 = c2 * c2;
+    c5 = c4 * one_minus_cos;
+    return r0 + (1.0 - r0) * c5;
+}
+
+fn material_scatter(ray_in: Ray, rec: HitRecord) -> ScatterResult {
+    let out: ScatterResult;
+    let random_vec: vec3;
+    let random_scalar: q16;
+    let scatter_dir: vec3;
+    let reflected: vec3;
+    let ratio: q16;
+    let cos_theta: q16;
+    let sin_theta: q16;
+    let direction: vec3;
+
+    out.did_scatter = 0;
+    out.attenuation = rec.albedo;
+    out.scattered = ray_in;
+
+    if (rec.mat_kind == MAT_LAMBERTIAN) {
+        random_vec = random_unit_vector();
+        scatter_dir = rec.normal + random_vec;
+        if (vec3_near_zero(scatter_dir) != 0) {
+            scatter_dir = rec.normal;
+        }
+        out.scattered = make_ray(rec.p, scatter_dir);
+        out.did_scatter = 1;
+        return out;
+    }
+
+    if (rec.mat_kind == MAT_METAL) {
+        reflected = vec3_reflect(ray_in.d, rec.normal);
+        random_vec = random_unit_vector();
+        scatter_dir = vec3_unit(reflected) + random_vec * rec.fuzz_or_ref_idx;
+        out.scattered = make_ray(rec.p, scatter_dir);
+        if ((out.scattered.d <.> rec.normal) > 0.0) {
+            out.did_scatter = 1;
+        }
+        return out;
+    }
+
+    if (rec.front_face != 0) {
+        ratio = rcp(rec.fuzz_or_ref_idx);
+    } else {
+        ratio = rec.fuzz_or_ref_idx;
+    }
+    cos_theta = qmin((-ray_in.d) <.> rec.normal, 1.0);
+    sin_theta = sqrt(qabs(1.0 - cos_theta * cos_theta));
+    if (ratio * sin_theta > 1.0) {
+        direction = vec3_reflect(ray_in.d, rec.normal);
+    } else {
+        random_scalar = qrand();
+        if (schlick_reflectance(cos_theta, ratio) > random_scalar) {
+            direction = vec3_reflect(ray_in.d, rec.normal);
+        } else {
+            direction = vec3_refract(ray_in.d, rec.normal, ratio);
+        }
+    }
+    out.scattered = make_ray(rec.p, direction);
+    out.did_scatter = 1;
+    return out;
+}
+
+fn camera_init() -> Camera {
+    let cam: Camera;
+    let theta: q16;
+    let h: q16;
+    let viewport_height: q16;
+    let aspect: q16;
+    let viewport_width: q16;
+    let w: vec3;
+    let u: vec3;
+    let v: vec3;
+    let lookfrom: vec3;
+    let lookat: vec3;
+    let vup: vec3;
+    let focus_dist: q16;
+    let defocus_angle: q16;
+    let defocus_rad: q16;
+
+    lookfrom = vec3(13.0, 2.0, 3.0);
+    lookat = vec3(0.0, 0.0, 0.0);
+    vup = vec3(0.0, 1.0, 0.0);
+    focus_dist = 10.0;
+    defocus_angle = 0.6;
+
+    theta = degrees_to_radians(20.0);
+    h = q_tan_small(theta * 0.5);
+    viewport_height = (2.0 * h) * focus_dist;
+    aspect = ratio_i32(WIDTH, HEIGHT);
+    viewport_width = viewport_height * aspect;
+
+    w = vec3_unit_big(lookfrom - lookat);
+    u = vec3_unit(vec3_cross(vup, w));
+    v = vec3_cross(w, u);
+
+    cam.center = lookfrom;
+    cam.viewport_u = u * viewport_width;
+    cam.viewport_v = (-v) * viewport_height;
+    cam.viewport_upper_left = cam.center - w * focus_dist - cam.viewport_u * 0.5 - cam.viewport_v * 0.5;
+
+    if (defocus_angle <= 0.0) {
+        cam.use_defocus = 0;
+        cam.defocus_disk_u = vec3(0.0, 0.0, 0.0);
+        cam.defocus_disk_v = vec3(0.0, 0.0, 0.0);
+    } else {
+        cam.use_defocus = 1;
+        defocus_rad = focus_dist * q_tan_small(degrees_to_radians(defocus_angle * 0.5));
+        cam.defocus_disk_u = u * defocus_rad;
+        cam.defocus_disk_v = v * defocus_rad;
+    }
+    return cam;
+}
+
+fn camera_get_ray(cam: Camera, i: i32, j: i32) -> Ray {
+    let rx: q16;
+    let ry: q16;
+    let disk: vec3;
+    let fx: q16;
+    let fy: q16;
+    let pixel_sample: vec3;
+    let ray_origin: vec3;
+    let ray: Ray;
+    
+    rx = qrand();
+    ry = qrand();
+    fx = ratio_i32(i, WIDTH) + rx * rcp(q16(WIDTH));
+    fy = ratio_i32(j, HEIGHT) + ry * rcp(q16(HEIGHT));
+    pixel_sample = cam.viewport_upper_left + cam.viewport_u * fx + cam.viewport_v * fy;
+
+    ray_origin = cam.center;
+    if (cam.use_defocus != 0) {
+        disk = random_in_unit_disk();
+        ray_origin = cam.center + cam.defocus_disk_u * disk.x + cam.defocus_disk_v * disk.y;
+    }
+    ray.o = ray_origin;
+    ray.d = vec3_unit_big(pixel_sample - ray_origin);
+    return ray;
+}
+
+fn ray_color(initial_ray: Ray) -> vec3 {
+    let current_state: i32;
+    let current_ray: Ray;
+    let throughput: vec3;
+    let rec: HitRecord;
+    let scatter: ScatterResult;
+    let a: q16;
+    let sky: vec3;
+
+    current_ray = initial_ray;
+    throughput = vec3(1.0, 1.0, 1.0);
+
+    for depth in 0..MAX_DEPTH {
+        rec = world_hit(current_ray, Q_EPS, Q_INF);
+        if (rec.hit != 0) {
+            scatter = material_scatter(current_ray, rec);
+            if (scatter.did_scatter == 0) {
+                return vec3(0.0, 0.0, 0.0);
+            }
+            throughput = throughput <*> scatter.attenuation;
+            current_ray = scatter.scattered;
+        } else {
+            a = 0.5 * (current_ray.d.y + 1.0);
+            sky = vec3(
+                1.0 * (1.0 - a) + 0.5 * a,
+                1.0 * (1.0 - a) + 0.7 * a,
+                1.0 * (1.0 - a) + 1.0 * a
+            );
+            return throughput <*> sky;
+        }
+    }
+    return vec3(0.0, 0.0, 0.0);
+}
+
+fn color_to_byte(linear_value: q16) -> i32 {
+    let gamma_value: q16;
+    let clamped: q16;
+    if (linear_value <= 0.0) {
+        return 0;
+    }
+    gamma_value = sqrt(linear_value);
+    clamped = qmin(gamma_value, 0.999);
+    return i32(clamped * 256);
+}
+
+fn write_pixel(color: vec3) -> void {
+    bprint(color_to_byte(color.x));
+    bprint(color_to_byte(color.y));
+    bprint(color_to_byte(color.z));
+}
+
+fn camera_render(seed: i32, cam: Camera) -> void {
+    let pixel_acc: vec3;
+    let ray_sample: Ray;
+    let avg_color: vec3;
+
+    qseed(seed);
+    print("P6\n320 180\n255\n");
+    for j in 0..HEIGHT {
+        for i in 0..WIDTH {
+            pixel_acc = vec3(0.0, 0.0, 0.0);
+            for sample_index in 0..SAMPLES_PER_PIXEL {
+                ray_sample = camera_get_ray(cam, i, j);
+                pixel_acc = pixel_acc + ray_color(ray_sample);
+            }
+            avg_color = pixel_acc * rcp(q16(SAMPLES_PER_PIXEL));
+            write_pixel(avg_color);
+        }
+    }
+}
+
+fn main() -> void {
+    let cam: Camera;
+    cam = camera_init();
+    camera_render(42, cam);
+}

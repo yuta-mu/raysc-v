@@ -186,6 +186,19 @@ let imm_consts (f : func) sites =
     List.iter bad (term_uses b.term)) f.blocks;
   ok
 
+(* Move (d, s) で結ばれた vreg 同士の対応表 (優先割り当てヒント用) *)
+let move_hints (f : func) =
+  let h = Hashtbl.create 64 in
+  let add a b =
+    let xs = Option.value ~default:[] (Hashtbl.find_opt h a) in
+    if not (List.mem b xs) then Hashtbl.replace h a (b :: xs)
+  in
+  List.iter (fun b ->
+    List.iter (function
+      | Move (d, s) when d <> s -> add d s; add s d
+      | _ -> ()) b.body) f.blocks;
+  h
+
 (*reserved:旗に使うので割り当てないsレジスタ
    返り値:(vreg -> 置き場所, スロットの数, 使ったsレジスタ)*)
 let allocate ?(reserved = []) ?(imm = false) (f : func) =
@@ -203,6 +216,7 @@ let allocate ?(reserved = []) ?(imm = false) (f : func) =
   let cross it = crosses calls it in
   let usable it r = not (cross it) || is_callee r in
   let imm = if imm then imm_consts f sites else zero_consts f sites in
+  let hints = move_hints f in
   let ivs = List.sort (fun a b -> compare (a.start, a.stop) (b.start, b.stop))
               (Hashtbl.fold (fun v it acc -> if Hashtbl.mem imm v then acc else it :: acc) tbl []) in
   let assign = Hashtbl.create 256 in              (* vreg -> レジスタ名 *)
@@ -214,17 +228,30 @@ let allocate ?(reserved = []) ?(imm = false) (f : func) =
   let take r =
     free_callee := List.filter ((<>) r) !free_callee;
     free_caller := List.filter ((<>) r) !free_caller in
+  let is_free r = List.mem r !free_callee || List.mem r !free_caller in
+  let hint_reg cur =
+    match Hashtbl.find_opt hints cur.iv with
+    | None -> None
+    | Some peers ->
+        List.find_map (fun peer ->
+          match Hashtbl.find_opt assign peer with
+          | Some r when is_free r && usable cur r -> Some r
+          | _ -> None) peers
+  in
   List.iter (fun cur ->
-    (* cur が始まる前に終わった区間のレジスタを返してもらう *)
-    let (ended, still) = List.partition (fun (a, _) -> a.stop < cur.start) !active in
+    (* cur が始まる前, または cur と同じ位置で終わった区間のレジスタを返してもらう *)
+    let (ended, still) = List.partition (fun (a, _) -> a.stop < cur.start || (a.stop = cur.start && a.start < cur.start)) !active in
     List.iter (fun (_, r) -> release r) ended;
     active := still;
     let pick =
-      if cross cur then (match !free_callee with r :: _ -> Some r | [] -> None)
-      else (match !free_caller, !free_callee with
-            | r :: _, _ -> Some r                 (* またがない区間は t / a を優先 *)
-            | [], r :: _ -> Some r
-            | [], [] -> None) in
+      match hint_reg cur with
+      | Some r -> Some r
+      | None ->
+          if cross cur then (match !free_callee with r :: _ -> Some r | [] -> None)
+          else (match !free_caller, !free_callee with
+                | r :: _, _ -> Some r             (* またがない区間は t / a を優先 *)
+                | [], r :: _ -> Some r
+                | [], [] -> None) in
     match pick with
     | Some r ->
         take r; Hashtbl.replace assign cur.iv r; active := (cur, r) :: !active
