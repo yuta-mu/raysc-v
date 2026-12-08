@@ -4,11 +4,6 @@ open Ir
 type key =
   | KBin of binop * vreg * vreg
   | KUn of unop * vreg
-  | KIntr of intrinsic * vreg
-  | KZbb_b of zbb_binop * vreg * vreg
-  | KZbb_u of zbb_unop * vreg
-  | KQabs of vreg
-  | KQclamp of vreg * vreg * vreg
   | KAddrLocal of int
   | KAddrGlobal of string
   | KLoad of region * vreg * int
@@ -16,12 +11,9 @@ type key =
 
 (*入力を入れかえても答えが同じ計算*)
 let commutative_bin = function
-  | Add | Mul | QMul | And | Or | Xor | Eq | Ne -> true
-  | _ -> false
-
-let commutative_zbb = function
+  | Add | Mul | QMul | And | Or | Xor | Eq | Ne
   | Min | Max | Minu | Maxu | Xnor -> true
-  | Andn | Orn -> false
+  | _ -> false
 
 (*入れかえてよいなら、小さい番号を先にそろえる*)
 let order comm a b = if comm && b < a then (b, a) else (a, b)
@@ -31,11 +23,6 @@ let key_of (i : instr) =
   match i with
   | Bin (op, d, a, b) -> let (a, b) = order (commutative_bin op) a b in Some (KBin (op, a, b), d)
   | Un (op, d, a) -> Some (KUn (op, a), d)
-  | Intr (f, d, a) -> Some (KIntr (f, a), d)
-  | Zbb_b (op, d, a, b) -> let (a, b) = order (commutative_zbb op) a b in Some (KZbb_b (op, a, b), d)
-  | Zbb_u (op, d, a) -> Some (KZbb_u (op, a), d)
-  | Qabs (d, a) -> Some (KQabs a, d)
-  | Qclamp (d, a, b, c) -> Some (KQclamp (a, b, c), d)
   | AddrLocal (d, id) -> Some (KAddrLocal id, d)
   | AddrGlobal (d, s) -> Some (KAddrGlobal s, d)
   | Load (d, r, a, o) -> Some (KLoad (r, a, o), d)
@@ -44,12 +31,9 @@ let key_of (i : instr) =
 
 (*計算の中身が読むvreg*)
 let operands = function
-  | KBin (_, a, b) | KZbb_b (_, a, b) -> [a; b]
-  | KUn (_, a) | KIntr (_, a) | KZbb_u (_, a) | KQabs a | KLoad (_, a, _) | KLoadB (_, a, _) -> [a]
-  | KQclamp (a, b, c) -> [a; b; c]
+  | KBin (_, a, b) -> [a; b]
+  | KUn (_, a) | KLoad (_, a, _) | KLoadB (_, a, _) -> [a]
   | KAddrLocal _ | KAddrGlobal _ -> []
-
-let is_local_load = function KLoad (Local _, _, _) | KLoadB (Local _, _, _) -> true | _ -> false
 
 let cse_block (b : block) : block =
   let table : (key, vreg) Hashtbl.t = Hashtbl.create 32 in
@@ -73,8 +57,7 @@ let cse_block (b : block) : block =
     (match i' with
      | Store (id, _, _, _) -> drop (fun k _ -> match k with KLoad (Local id', _, _) | KLoadB (Local id', _, _) -> id' = id | _ -> false)
      (* MMIO・乱数の命令と呼び出し:前後をまたいで計算をまとめない*)
-     | Bprint _ | Cycles _ | AccelSetSphere _ | AccelHit _ | AccelT _
-     | RngSeed _ | RandQ16 _ | RandQ16S _ | Call _ -> Hashtbl.reset table
+     | Call _ | Consumer _ | Supplier _ | AccelSetSphere _ | AccelHit _ -> Hashtbl.reset table
      | _ -> ());
     (* 新しく計算したものを表に書く(結果が入力を上書きする命令はのぞく) *)
     (match i', key_of i with

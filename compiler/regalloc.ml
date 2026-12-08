@@ -106,19 +106,17 @@ let build_intervals (f : func) =
     List.iter (fun v -> touch v be (w be)) (term_uses b.term)) f.blocks;
   (tbl, ranges)
 
-(*tやaをこわす命令か。accel_off:--accel=off か、zbb:--march=rv32im_zbb か*)
-let clobbers ~accel_off ~zbb = function
+(* t や a をこわす命令か (lower 済みなので Call のみ) *)
+let clobbers = function
   | Call _ -> true
-  | Intr _ -> accel_off                                 (* off なら __q16_sqrt などを呼ぶ *)
-  | Zbb_b _ | Zbb_u _ | Qabs _ | Qclamp _ -> not zbb     (* Zbb がなければ __min などを呼ぶ *)
   | _ -> false
 
-(*tやaをこわす命令の通し番号*)
-let call_points ~accel_off ~zbb (f : func) ranges =
+(* t や a をこわす命令の通し番号 *)
+let call_points (f : func) ranges =
   List.concat_map (fun b ->
     let (bs, _) = Hashtbl.find ranges b.label in
     List.concat (List.mapi (fun k i ->
-      if clobbers ~accel_off ~zbb i then [bs + k] else []) b.body)) f.blocks
+      if clobbers i then [bs + k] else []) b.body)) f.blocks
 
 (* 区間 it が、呼び出しをまたぐか(呼び出しの前から後ろまで生きているか) *)
 let crosses calls it = List.exists (fun p -> it.start < p && p < it.stop) calls
@@ -130,44 +128,81 @@ type loc =
   | Remat of int32       (* 定数:使うたびに li で作り直す *)
 
 let callee_regs = ["s0"; "s1"; "s2"; "s3"; "s4"; "s5"; "s6"; "s7"; "s8"; "s9"; "s10"; "s11"]
-let caller_regs = ["t4"; "t5"; "a2"; "a3"; "a4"; "a5"; "a6"; "a7"]
+let caller_regs = ["t2"; "t3"; "t4"; "t5"; "a2"; "a3"; "a4"; "a5"; "a6"; "a7"]
 
-(*シフト量にしか使われない定数のvreg(0〜31)。
-   emitterがslli/sraiの即値にするので、レジスタもスロットも要らない*)
-let shift_amount_consts (f : func) sites =
+(* 定数 0 のみで定義される vreg. emitter が zero を使うのでレジスタもスロットも要らない *)
+let zero_consts (f : func) sites =
   let ok = Hashtbl.create 64 in
   Hashtbl.iter (fun v l ->
     match l with
-    | [Const (_, n)] when Int32.compare n 0l >= 0 && Int32.compare n 31l <= 0
-                          && not (List.mem v f.params) -> Hashtbl.replace ok v n
+    | [Const (_, 0l)] when not (List.mem v f.params) -> Hashtbl.replace ok v 0l
     | _ -> ()) sites;
-  let bad v = Hashtbl.remove ok v in
+  ok
+
+(* 即値命令 (addi/xori/ori/andi/slli/srli/srai/slti/sltiu) または zero レジスタにしか使われない定数の vreg.
+   レジスタもスロットも割り当てず Remat にする *)
+let imm_consts (f : func) sites =
+  let ok = Hashtbl.create 64 in
+  Hashtbl.iter (fun v l ->
+    match l with
+    | [Const (_, n)] when not (List.mem v f.params) -> Hashtbl.replace ok v n
+    | _ -> ()) sites;
+  let bad v =
+    match Hashtbl.find_opt ok v with
+    | Some 0l -> ()   (* 0 は常に zero レジスタ化するので除外しない *)
+    | Some _ -> Hashtbl.remove ok v
+    | None -> ()
+  in
+  let allow pred v =
+    match Hashtbl.find_opt ok v with
+    | Some 0l -> ()
+    | Some n when pred n -> ()
+    | Some _ -> Hashtbl.remove ok v
+    | None -> ()
+  in
+  let fits12 n = Int32.compare n (-2048l) >= 0 && Int32.compare n 2047l <= 0 in
+  let fits_sub12 n = Int32.compare n (-2047l) >= 0 && Int32.compare n 2048l <= 0 in
+  let fits5 n = Int32.compare n 0l >= 0 && Int32.compare n 31l <= 0 in
   List.iter (fun b ->
-    List.iter (fun i ->
+    let last_idx = List.length b.body - 1 in
+    List.iteri (fun idx i ->
+      (* 比較分岐融合される末尾の比較は blt/bltu になるため, 非 0 定数はレジスタ保持を許す *)
+      let fused_branch =
+        idx = last_idx &&
+        match b.term, i with
+        | Branch (c, _, _), Bin ((Lt | Ltu), d, _, _) -> d = c
+        | _ -> false
+      in
       match i with
-      | Bin ((Shl | Sra), _, a, _) -> bad a (*シフト量(2つ目)としての使い方だけ許す*)
+      | Bin ((Add | Xor | Or | And), _, a, b) ->
+          allow fits12 a; allow fits12 b
+      | Bin (Sub, _, a, b) ->
+          bad a; allow fits_sub12 b
+      | Bin ((Sll | Srl | Sra), _, a, b) ->
+          bad a; allow fits5 b
+      | Bin ((Slt | Sltu | Lt | Ltu), _, a, b) when not fused_branch ->
+          bad a; allow fits12 b
       | _ -> List.iter bad (uses i)) b.body;
     List.iter bad (term_uses b.term)) f.blocks;
   ok
 
 (*reserved:旗に使うので割り当てないsレジスタ
    返り値:(vreg -> 置き場所, スロットの数, 使ったsレジスタ)*)
-let allocate ?(reserved = []) ?(imm_shift = false) ~accel_off ~zbb (f : func) =
+let allocate ?(reserved = []) ?(imm = false) (f : func) =
   let (tbl, ranges) = build_intervals f in
-  let calls = call_points ~accel_off ~zbb f ranges in
+  let calls = call_points f ranges in
   let sites = def_sites f in
-  let has_call = List.exists (fun b ->
-    List.exists (function Call _ -> true | _ -> false) b.body) f.blocks in
+  let has_call = calls <> [] in
   let big_ret = List.exists (fun b ->
     match b.term with Ret vs -> List.length vs > 2 | _ -> false) f.blocks in
   let callee = List.filter (fun r -> not (List.mem r reserved)) callee_regs in
   (* a2〜a7 は、引数・戻り値の受けわたしと重ならないときだけ使う *)
   let use_a = not has_call && f.params = [] && not big_ret in
-  let caller = if use_a then caller_regs else ["t4"; "t5"] in
+  let caller = if use_a then caller_regs else ["t2"; "t3"; "t4"; "t5"] in
   let is_callee r = List.mem r callee in
   let cross it = crosses calls it in
   let usable it r = not (cross it) || is_callee r in
-  let imm = if imm_shift then shift_amount_consts f sites else Hashtbl.create 1 in
+  let imm = if imm then imm_consts f sites else zero_consts f sites in
   let ivs = List.sort (fun a b -> compare (a.start, a.stop) (b.start, b.stop))
               (Hashtbl.fold (fun v it acc -> if Hashtbl.mem imm v then acc else it :: acc) tbl []) in
   let assign = Hashtbl.create 256 in              (* vreg -> レジスタ名 *)

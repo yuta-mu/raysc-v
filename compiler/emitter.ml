@@ -3,11 +3,6 @@ open Ir
 (*出力をためておく*)
 let buf = Buffer.create 4096
 
-(*コンパイラのモード*)
-type mode = Off | Math | Isect
-(*アーキテクチャ指定*)
-type march = I | Im | Im_zbb
-
 (*スタックフレーム レコード
   [スタック引数 | ベースレジスタ s1..sN の保存 | 割り当てで使った s の保存 | スロット | 配列 | ra] *)
 type frame = {
@@ -19,7 +14,7 @@ type frame = {
   saved : string list;           (* 割り当てで使ったので、入口でしまい出口でもどす s レジスタ *)
   slot_base : int;               (* スロットが始まる場所(sp からの距離) *)
   loc : vreg -> Regalloc.loc;    (* vreg の置き場所 *)
-  imm : bool;                    (* 定数のシフト量をslli/srai の即値にする *)
+  imm : bool;                    (* 定数との演算を即値命令にする (-O3) *)
 }
 
 (* 呼び出し時に必要なスタック引数・戻り値領域の大きさ(バイト) *)
@@ -67,11 +62,11 @@ let make_frame (f : func) =
 
 (* 割り当てあり:Regalloc の結果で置き場所を決める。
    フレームが大きくてベースレジスタが要るときは、その s を外して割り当てをやり直す *)
-let make_frame_ra ?(imm = false) ~accel_off ~zbb (f : func) =
+let make_frame_ra ?(imm = false) (f : func) =
   let out_bytes = outgoing_bytes f in
   let rec go nb =
     let reserved = List.init nb (fun k -> Printf.sprintf "s%d" (k + 1)) in
-    let (locs, nslots, used) = Regalloc.allocate ~reserved ~imm_shift:imm ~accel_off ~zbb f in
+    let (locs, nslots, used) = Regalloc.allocate ~reserved ~imm:imm f in
     let size = out_bytes + 4 * nb + 4 * List.length used + 4 * nslots + array_bytes f + 4 in
     let need = bases_for size in
     if need <= nb then (nb, locs, nslots, used) else go need
@@ -149,6 +144,7 @@ let src fr tmp v =
   match fr.loc v with
   | Regalloc.Reg r -> r
   | Regalloc.Slot n -> load tmp (slot fr n); tmp
+  | Regalloc.Remat 0l -> "zero"
   | Regalloc.Remat k -> Printf.bprintf buf "li %s, %ld\n" tmp k; tmp
 
 let dst fr tmp v =
@@ -177,8 +173,49 @@ let to_vreg fr r v =
 let mmio_marks = ref false
 let mmio_mark () = if !mmio_marks then Printf.bprintf buf "# mmio\n"
 
+(* 12bit / 5bit 即値命令にできるなら Some (命令名, レジスタ側 vreg, 即値) *)
+let imm_bin fr op a b =
+  if not fr.imm then None
+  else
+    let remat v = match fr.loc v with Regalloc.Remat k -> Some k | _ -> None in
+    let fits12 k = Int32.compare k (-2048l) >= 0 && Int32.compare k 2047l <= 0 in
+    let fits_sub12 k = Int32.compare k (-2047l) >= 0 && Int32.compare k 2048l <= 0 in
+    let fits5 k = Int32.compare k 0l >= 0 && Int32.compare k 31l <= 0 in
+    match op with
+    | Add | Xor | Or | And ->
+        let inst = match op with
+          | Add -> "addi" | Xor -> "xori" | Or -> "ori" | And -> "andi"
+          | _ -> assert false
+        in
+        (match remat b, remat a with
+         | Some k, _ when fits12 k -> Some (inst, a, k)
+         | _, Some k when fits12 k -> Some (inst, b, k)
+         | _ -> None)
+    | Sub ->
+        (match remat b with
+         | Some k when fits_sub12 k -> Some ("addi", a, Int32.neg k)
+         | _ -> None)
+    | Sll | Srl | Sra ->
+        let inst = match op with
+          | Sll -> "slli" | Srl -> "srli" | Sra -> "srai"
+          | _ -> assert false
+        in
+        (match remat b with
+         | Some k when fits5 k -> Some (inst, a, k)
+         | _ -> None)
+    | Slt | Sltu | Lt | Ltu ->
+        let inst = match op with
+          | Slt | Lt -> "slti"
+          | Sltu | Ltu -> "sltiu"
+          | _ -> assert false
+        in
+        (match remat b with
+         | Some k when fits12 k -> Some (inst, a, k)
+         | _ -> None)
+    | _ -> None
+
 (*命令*)
-let emit_instr (md : mode) (mrc : march) fr (i : instr) =
+let emit_instr fr (i : instr) =
   let src = src fr and dst = dst fr and fin = fin fr
   and src_into = src_into fr and to_vreg = to_vreg fr in
   match i with
@@ -195,109 +232,70 @@ let emit_instr (md : mode) (mrc : march) fr (i : instr) =
        | _ ->
            let ra = src "t0" a in
            to_vreg ra d)
-  | Bin ((Shl | Sra) as op, d, a, b)
-    when fr.imm && (match fr.loc b with Regalloc.Remat k -> 0l <= k && k <= 31l | _ -> false) ->
-      (* シフト量が定数:slli / srai の即値にする(-O3) *)
-      let k = match fr.loc b with Regalloc.Remat k -> k | _ -> assert false in
-      let ra = src "t0" a in
-      let rd = dst "t0" d in
-      Printf.bprintf buf "%s %s, %s, %ld\n" (if op = Shl then "slli" else "srai") rd ra k;
-      fin "t0" d
   | Bin (op, d, a, b) ->
+      (match imm_bin fr op a b with
+       | Some (inst, a', k) ->
+           let ra = src "t0" a' in
+           let rd = dst "t0" d in
+           Printf.bprintf buf "%s %s, %s, %ld\n" inst rd ra k;
+           fin "t0" d
+       | None ->
+           let ra = src "t0" a in
+           let rb = src "t1" b in
+           let rd = dst "t0" d in
+           let p fmt = Printf.bprintf buf fmt in
+           (match op with
+            | Add -> p "add %s, %s, %s\n" rd ra rb
+            | Sub -> p "sub %s, %s, %s\n" rd ra rb
+            | Xor -> p "xor %s, %s, %s\n" rd ra rb
+            | Or  -> p "or %s, %s, %s\n" rd ra rb
+            | And -> p "and %s, %s, %s\n" rd ra rb
+            | Sll -> p "sll %s, %s, %s\n" rd ra rb
+            | Srl -> p "srl %s, %s, %s\n" rd ra rb
+            | Sra -> p "sra %s, %s, %s\n" rd ra rb
+            | Slt -> p "slt %s, %s, %s\n" rd ra rb
+            | Sltu -> p "sltu %s, %s, %s\n" rd ra rb
+            | Eq  -> p "sub %s, %s, %s\nsltiu %s, %s, 1\n" rd ra rb rd rd   (*差が0なら1*)
+            | Ne  -> p "sub %s, %s, %s\nsltu %s, zero, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
+            | Lt  -> p "slt %s, %s, %s\n" rd ra rb
+            | Le  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
+            | Gt  -> p "slt %s, %s, %s\n" rd rb ra
+            | Ge  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd   (*a >= b は !(a < b)*)
+            | Ltu -> p "sltu %s, %s, %s\n" rd ra rb
+            | Leu -> p "sltu %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
+            | Gtu -> p "sltu %s, %s, %s\n" rd rb ra
+            | Geu -> p "sltu %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd   (*a >= b は !(a < b)*)
+            | Mul -> p "mul %s, %s, %s\n" rd ra rb
+            | Mulh -> p "mulh %s, %s, %s\n" rd ra rb
+            | Mulhsu -> p "mulhsu %s, %s, %s\n" rd ra rb
+            | Mulhu -> p "mulhu %s, %s, %s\n" rd ra rb
+            | Div -> p "div %s, %s, %s\n" rd ra rb
+            | Divu -> p "divu %s, %s, %s\n" rd ra rb
+            | Rem -> p "rem %s, %s, %s\n" rd ra rb
+            | Remu -> p "remu %s, %s, %s\n" rd ra rb
+            | Andn -> p "andn %s, %s, %s\n" rd ra rb
+            | Orn -> p "orn %s, %s, %s\n" rd ra rb
+            | Xnor -> p "xnor %s, %s, %s\n" rd ra rb
+            | Max -> p "max %s, %s, %s\n" rd ra rb
+            | Maxu -> p "maxu %s, %s, %s\n" rd ra rb
+            | Min -> p "min %s, %s, %s\n" rd ra rb
+            | Minu -> p "minu %s, %s, %s\n" rd ra rb
+            | QMul -> p "qmul %s, %s, %s\n" rd ra rb);
+           fin "t0" d)
+  | Un (op, d, a) ->
       let ra = src "t0" a in
-      let rb = src "t1" b in
       let rd = dst "t0" d in
       let p fmt = Printf.bprintf buf fmt in
       (match op with
-       | Add -> p "add %s, %s, %s\n" rd ra rb
-       | Sub -> p "sub %s, %s, %s\n" rd ra rb
-       | Mul -> p "mul %s, %s, %s\n" rd ra rb
-       | QMul ->
-          if md = Off then
-            (p "mul t2, %s, %s\n" ra rb;          (*積の下位 32 ビット*)
-             p "mulh t3, %s, %s\n" ra rb;         (*積の上位 32 ビット*)
-             p "srli t2, t2, 16\n";
-             p "slli t3, t3, 16\n";
-             p "or %s, t2, t3\n" rd)
-          else
-            p "qmul %s, %s, %s\n" rd ra rb
-       | Div -> p "div %s, %s, %s\n" rd ra rb
-       | Rem -> p "rem %s, %s, %s\n" rd ra rb
-       | Shl -> p "sll %s, %s, %s\n" rd ra rb
-       | Sra -> p "sra %s, %s, %s\n" rd ra rb
-       | And -> p "and %s, %s, %s\n" rd ra rb
-       | Or  -> p "or %s, %s, %s\n" rd ra rb
-       | Xor -> p "xor %s, %s, %s\n" rd ra rb
-       | Eq  -> p "sub %s, %s, %s\nsltiu %s, %s, 1\n" rd ra rb rd rd   (*差が0なら1*)
-       | Ne  -> p "sub %s, %s, %s\nsltu %s, x0, %s\n" rd ra rb rd rd   (*差が0でなければ1*)
-       | Lt  -> p "slt %s, %s, %s\n" rd ra rb
-       | Gt  -> p "slt %s, %s, %s\n" rd rb ra
-       | Le  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd rb ra rd rd   (*a <= b は !(b < a)*)
-       | Ge  -> p "slt %s, %s, %s\nxori %s, %s, 1\n" rd ra rb rd rd); (*a >= b は !(a < b)*)
+       | Neg -> p "sub %s, zero, %s\n" rd ra
+       | Not -> p "xori %s, %s, 1\n" rd ra (*boolは0か1*)
+       | Clz -> p "clz %s, %s\n" rd ra
+       | Sext_b -> p "sext.b %s, %s\n" rd ra
+       | Sext_h -> p "sext.h %s, %s\n" rd ra
+       | QSqrt -> p "qsqrt %s, %s\n" rd ra
+       | QRsqrt -> p "qrsqrt %s, %s\n" rd ra
+       | QRcp -> p "qrcp %s, %s\n" rd ra);
       fin "t0" d
-  | Un (Neg, d, a) ->
-      let ra = src "t0" a in
-      let rd = dst "t0" d in
-      Printf.bprintf buf "sub %s, x0, %s\n" rd ra;
-      fin "t0" d
-  | Un (Not, d, a) ->
-      let ra = src "t0" a in
-      let rd = dst "t0" d in
-      Printf.bprintf buf "xori %s, %s, 1\n" rd ra; (*boolは0か1*)
-      fin "t0" d
-  | Intr (f, d, a) ->
-      if md = Off then
-        (src_into "a0" a;
-         let name = match f with
-           | Sqrt -> "__q16_sqrt" | Rsqrt -> "__q16_rsqrt" | Rcp -> "__q16_rcp" in
-         Printf.bprintf buf "jal ra, %s\n" name;
-         to_vreg "a0" d)
-      else
-        (let ra = src "t0" a in
-         let rd = dst "t0" d in
-         let cmd = match f with
-           | Sqrt -> "qsqrt" | Rsqrt -> "qrsqrt" | Rcp -> "qrcp" in
-         Printf.bprintf buf "%s %s, %s\n" cmd rd ra;
-         fin "t0" d)
-  | Zbb_b (op, d, a, b) ->
-      if mrc = Im_zbb then
-        (let ra = src "t0" a in
-         let rb = src "t1" b in
-         let rd = dst "t0" d in
-         let cmd = match op with
-           | Min -> "min" | Max -> "max" | Minu -> "minu" | Maxu -> "maxu"
-           | Andn -> "andn" | Orn -> "orn" | Xnor -> "xnor" in
-         Printf.bprintf buf "%s %s, %s, %s\n" cmd rd ra rb;
-         fin "t0" d)
-      else
-        (src_into "a0" a;
-         src_into "a1" b;
-         let name = match op with
-           | Min  -> "__min"
-           | Max  -> "__max"
-           | Minu -> "__minu"
-           | Maxu -> "__maxu"
-           | Andn -> "__andn"
-           | Orn  -> "__orn"
-           | Xnor -> "__xnor" in
-         Printf.bprintf buf "jal ra, %s\n" name;
-         to_vreg "a0" d)
-  | Zbb_u (op, d, a) ->
-      if mrc = Im_zbb then
-        (let ra = src "t0" a in
-         let rd = dst "t0" d in
-         let cmd = match op with
-           | Clz -> "clz" | Sext_b -> "sext.b" | Sext_h -> "sext.h" in
-         Printf.bprintf buf "%s %s, %s\n" cmd rd ra;
-         fin "t0" d)
-      else
-        (src_into "a0" a;
-         let name = match op with
-           | Clz -> "__clz"
-           | Sext_b -> "__sext_b"
-           | Sext_h -> "__sext_h" in
-         Printf.bprintf buf "jal ra, %s\n" name;
-         to_vreg "a0" d)
   | AddrLocal (d, id) ->
       let rd = dst "t0" d in
       add_sp rd (List.assoc id fr.arrays);
@@ -335,48 +333,36 @@ let emit_instr (md : mode) (mrc : march) fr (i : instr) =
           load rd (4 * (k - 8));
           fin "t0" r
         end) rs
-  | Bprint a ->
+  | Consumer (Bprint, a) ->
       let ra = src "t0" a in
-      Printf.bprintf buf "li t1, 0x10000000\n"; (*UART*)
-      Printf.bprintf buf "sb %s, 0(t1)\n" ra    (*下位 8 ビットを送る*)
-  | Cycles d ->
+      Printf.bprintf buf "li t1, 0x10000000\n"; (* UART *)
+      Printf.bprintf buf "sb %s, 0(t1)\n" ra    (* 下位 8 ビットを送る *)
+  | Consumer (Qseed, a) ->
+      let ra = src "t0" a in
+      Printf.bprintf buf "qseed zero, %s\n" ra
+  | Supplier (Cycles, d) ->
       mmio_mark ();
       Printf.bprintf buf "li t1, 0x20000000\n"; (* cycle_lo *)
       let rd = dst "t0" d in
       Printf.bprintf buf "lw %s, 0(t1)\n" rd;
       fin "t0" d;
       mmio_mark ()
-  | Qabs (d, a) ->
-      if mrc = Im_zbb then
-        (let ra = src "t0" a in
-         Printf.bprintf buf "neg t1, %s\n" ra;
-         let rd = dst "t0" d in
-         Printf.bprintf buf "max %s, t1, %s\n" rd ra;
-         fin "t0" d)
-      else
-        (src_into "a0" a;
-         Printf.bprintf buf "neg a1, a0\n";
-         Printf.bprintf buf "jal ra, __max\n";
-         to_vreg "a0" d)
-(* emit_instr 内の Qclamp 以降を以下のように変更 *)
-  | Qclamp (d, a, b, c) ->
-      if mrc = Im_zbb then
-        (let ra = src "t0" a in
-         let rb = src "t1" b in
-         let rc = src "t2" c in
-         Printf.bprintf buf "max t0, %s, %s\n" ra rb;   (* 途中の値は t0 に置く(rd = rc でもこわれない) *)
-         let rd = dst "t0" d in
-         Printf.bprintf buf "min %s, t0, %s\n" rd rc;
-         fin "t0" d)
-      else
-        (src_into "a0" a;
-         src_into "a1" b;
-         Printf.bprintf buf "jal ra, __max\n";
-         src_into "a1" c;      (* __max は a0 しかこわさないので、c がレジスタにいても大丈夫 *)
-         Printf.bprintf buf "jal ra, __min\n";
-         to_vreg "a0" d)
+  | Supplier (AccelT, d) ->
+      mmio_mark ();
+      Printf.bprintf buf "li t1, 0x30000000\n";
+      let rd = dst "t0" d in
+      Printf.bprintf buf "lw %s, 36(t1)\n" rd;
+      fin "t0" d;
+      mmio_mark ()
+  | Supplier (Qrand, d) ->
+      let rd = dst "t0" d in
+      Printf.bprintf buf "qrand %s, zero\n" rd;
+      fin "t0" d
+  | Supplier (Qrands, d) ->
+      let rd = dst "t0" d in
+      Printf.bprintf buf "qrands %s, zero\n" rd;
+      fin "t0" d
   | AccelSetSphere (i, x, y, z, r, r2, m) ->
-      if md <> Isect then failwith "accel_set_sphere requires --accel=isect";
       mmio_mark ();
       let ri = src "t0" i in
       Printf.bprintf buf "slli t0, %s, 5\n" ri;
@@ -390,7 +376,6 @@ let emit_instr (md : mode) (mrc : march) fr (i : instr) =
       Printf.bprintf buf "sw %s, 276(t1)\n" (src "t0" m);
       mmio_mark ()
   | AccelHit (d, ox, oy, oz, dx, dy, dz, tmin, tmax) ->
-      if md <> Isect then failwith "accel_hit requires --accel=isect";
       mmio_mark ();
       Printf.bprintf buf "li t1, 0x30000000\n";
       Printf.bprintf buf "sw %s, 0(t1)\n"  (src "t0" ox);
@@ -405,28 +390,6 @@ let emit_instr (md : mode) (mrc : march) fr (i : instr) =
       Printf.bprintf buf "lw %s, 32(t1)\n" rd;
       fin "t0" d;
       mmio_mark ()
-  | AccelT d ->
-      if md <> Isect then failwith "accel_t requires --accel=isect";
-      mmio_mark ();
-      Printf.bprintf buf "li t1, 0x30000000\n";
-      let rd = dst "t0" d in
-      Printf.bprintf buf "lw %s, 36(t1)\n" rd;
-      fin "t0" d;
-      mmio_mark ()
-  | RngSeed a ->
-      if md = Off then failwith "rng_seed requires --accel=math or --accel=isect";
-      let ra = src "t0" a in
-      Printf.bprintf buf "qseed x0, %s\n" ra
-  | RandQ16 d ->
-      if md = Off then failwith "rand_q16 requires --accel=math or --accel=isect";
-      let rd = dst "t0" d in
-      Printf.bprintf buf "qrand %s, x0\n" rd;
-      fin "t0" d
-  | RandQ16S d ->
-      if md = Off then failwith "rand_q16_s requires --accel=math or --accel=isect";
-      let rd = dst "t0" d in
-      Printf.bprintf buf "qrands %s, x0\n" rd;
-      fin "t0" d
 
 (* s レジスタをしまう場所:[ベースレジスタ s1..sN | 割り当てで使った s] *)
 let saved_regs fr =
@@ -477,7 +440,7 @@ let emit_term ~next (f : func) fr (t : terminator) =
       List.iteri (fun k r ->
         load_from r "sp" (fr.out_bytes + 4 * k)) (saved_regs fr);
       move_sp fr.size;
-      Printf.bprintf buf "jalr x0, ra, 0\n"
+      Printf.bprintf buf "jalr zero, ra, 0\n"
 
 (* -O3:比較と分岐をまとめる
    ブロックの最後が c = a < b などの比較で、終端が Branch (c, ...)、
@@ -493,12 +456,16 @@ let use_counts (f : func) =
 (* 比較 op の a, b について、(真のとき飛ぶ命令, 1 つ目, 2 つ目) *)
 let branch_of op a b =
   match op with
-  | Lt -> Some ("blt", a, b)          (* a < b *)
-  | Gt -> Some ("blt", b, a)          (* a > b は b < a *)
-  | Le -> Some ("bge", b, a)          (* a <= b は b >= a *)
-  | Ge -> Some ("bge", a, b)          (* a >= b *)
   | Eq -> Some ("beq", a, b)
   | Ne -> Some ("bne", a, b)
+  | Lt -> Some ("blt", a, b)          (* a < b *)
+  | Le -> Some ("bge", b, a)          (* a <= b は b >= a *)
+  | Gt -> Some ("blt", b, a)          (* a > b は b < a *)
+  | Ge -> Some ("bge", a, b)          (* a >= b *)
+  | Ltu -> Some ("bltu", a, b)
+  | Leu -> Some ("bgeu", b, a)
+  | Gtu -> Some ("bltu", b, a)
+  | Geu -> Some ("bgeu", a, b)
   | _ -> None
 
 (* まとめられるなら Some (比較をのぞいた本体, 真の命令名, a, b) *)
@@ -512,9 +479,9 @@ let fusable counts (b : block) =
   | _ -> None
 
 (*関数*)
-let emit_func ~regalloc ~opt3 (md : mode) (mrc : march) (f : func) =
+let emit_func ~regalloc ~opt3 (f : func) =
   let fr =
-    if regalloc then make_frame_ra ~imm:opt3 ~accel_off:(md = Off) ~zbb:(mrc = Im_zbb) f
+    if regalloc then make_frame_ra ~imm:opt3 f
     else make_frame f in
   Printf.bprintf buf "\n.globl %s\n" f.name;
   Printf.bprintf buf "%s:\n" f.name;
@@ -547,334 +514,17 @@ let emit_func ~regalloc ~opt3 (md : mode) (mrc : march) (f : func) =
         (match (if opt3 then fusable counts b else None), b.term with
          | Some (body, bop, x, y), Branch (_, lt, lf) ->
              (* 比較と分岐をまとめる:比較の命令は出さない *)
-             List.iter (emit_instr md mrc fr) body;
+             List.iter (emit_instr fr) body;
              let rx = src fr "t0" x in
              let ry = src fr "t1" y in
              let neg = Option.get (negate bop) in
              emit_cond ~next f (Printf.sprintf "%s %s, %s" bop rx ry)
                (Printf.sprintf "%s %s, %s" neg rx ry) lt lf
          | _ ->
-             List.iter (emit_instr md mrc fr) b.body;
+             List.iter (emit_instr fr) b.body;
              emit_term ~next f fr b.term);
         go rest in
   go f.blocks
-
-(*c-7*)
-let runtime_math_to_i = {|
-|}
-
-let runtime_math_to_m = {|
-.globl __q16_sqrt
-__q16_sqrt:
-blez a0, .L_sqrt_zero
-srai a1, a0, 16
-slli t6, a0, 16
-li t1, 0
-beqz a1, .L_sqrt_small_init
-srli t2, a1, 8
-li t0, 0x00080000
-beqz t2, .L_sqrt_loop
-li t0, 0x00800000
-.L_sqrt_loop:
-or t3, t1, t0
-mul t4, t3, t3
-mulh t5, t3, t3
-blt t5, a1, .L_sqrt_accept
-bgt t5, a1, .L_sqrt_next
-bltu t6, t4, .L_sqrt_next
-.L_sqrt_accept:
-mv t1, t3
-.L_sqrt_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_loop
-mv a0, t1
-jalr x0, ra, 0
-.L_sqrt_small_init:
-li t0, 0x00008000
-.L_sqrt_small_loop:
-or t3, t1, t0
-mul t4, t3, t3
-bltu t6, t4, .L_sqrt_small_next
-mv t1, t3
-.L_sqrt_small_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_small_loop
-mv a0, t1
-jalr x0, ra, 0
-.L_sqrt_zero:
-li a0, 0
-jalr x0, ra, 0
-
-.globl __q16_rsqrt
-__q16_rsqrt:
-blez a0, .L_rsqrt_zero
-srli t0, a0, 16
-lui t1, 0x10
-bnez t0, .L_rsqrt_init
-srli t0, a0, 8
-lui t1, 0x100
-bnez t0, .L_rsqrt_init
-lui t1, 0x1000
-.L_rsqrt_init:
-mv a1, a0
-li a0, 0
-lui t2, 0x10
-.L_rsqrt_loop:
-or t3, a0, t1
-mul t4, t3, t3
-mulhu t5, t3, t3
-mulhu t6, t4, a1
-mulhu a2, t5, a1
-mul t5, t5, a1
-add t5, t5, t6
-sltu t6, t5, t6
-add t6, a2, t6
-bnez t6, .L_rsqrt_branch
-bgeu t5, t2, .L_rsqrt_branch
-.L_rsqrt_store:
-mv a0, t3
-.L_rsqrt_next:
-srli t1, t1, 1
-bnez t1, .L_rsqrt_loop
-jalr x0, ra, 0
-.L_rsqrt_branch:
-bne t5, t2, .L_rsqrt_next
-bnez t6, .L_rsqrt_next
-mul t4, t4, a1
-beqz t4, .L_rsqrt_store
-j .L_rsqrt_next
-.L_rsqrt_zero:
-li a0, 0
-jalr x0, ra, 0
-
-.globl __q16_rcp
-__q16_rcp:
-beqz a0, .L_rcp_max
-bltz a0, .L_rcp_neg
-li t0, 2
-bgeu t0, a0, .L_rcp_max
-neg t1, a0
-divu a0, t1, a0
-addi a0, a0, 1
-jalr x0, ra, 0
-.L_rcp_neg:
-neg t1, a0
-li t0, 2
-lui a0, 0x80000
-bgeu t0, t1, .L_rcp_ret
-li a0, -1
-divu a0, a0, t1
-not a0, a0
-jalr x0, ra, 0
-.L_rcp_max:
-lui a0, 0x80000
-addi a0, a0, -1
-.L_rcp_ret:
-jalr x0, ra, 0
-|}
-
-let runtime_math_to_zbb = {|
-.globl __q16_sqrt
-__q16_sqrt:
-blez a0, .L_sqrt_zero
-clz t0, a0
-srli t0, t0, 1
-li t2, 23
-sub t2, t2, t0
-li t0, 1
-sll t0, t0, t2
-srai a1, a0, 16
-slli t6, a0, 16
-li t1, 0
-beqz a1, .L_sqrt_small
-.L_sqrt_loop:
-or t3, t1, t0
-mul t4, t3, t3
-mulh t5, t3, t3
-blt t5, a1, .L_sqrt_accept
-bgt t5, a1, .L_sqrt_next
-bltu t6, t4, .L_sqrt_next
-.L_sqrt_accept:
-mv t1, t3
-.L_sqrt_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_loop
-mv a0, t1
-jalr x0, ra, 0
-.L_sqrt_small:
-or t3, t1, t0
-mul t4, t3, t3
-bltu t6, t4, .L_sqrt_small_next
-mv t1, t3
-.L_sqrt_small_next:
-srli t0, t0, 1
-bnez t0, .L_sqrt_small
-mv a0, t1
-jalr x0, ra, 0
-.L_sqrt_zero:
-li a0, 0
-jalr x0, ra, 0
-
-.globl __q16_rsqrt
-__q16_rsqrt:
-blez a0, .L_rsqrt_zero
-clz t0, a0
-addi t0, t0, 17
-srli t0, t0, 1
-li t1, 1
-sll t1, t1, t0
-mv a1, a0
-li a0, 0
-lui t2, 0x10
-.L_rsqrt_loop:
-or t3, a0, t1
-mul t4, t3, t3
-mulhu t5, t3, t3
-mulhu t6, t4, a1
-mulhu a2, t5, a1
-mul t5, t5, a1
-add t5, t5, t6
-sltu t6, t5, t6
-add t6, a2, t6
-bnez t6, .L_rsqrt_branch
-bgeu t5, t2, .L_rsqrt_branch
-.L_rsqrt_store:
-mv a0, t3
-.L_rsqrt_next:
-srli t1, t1, 1
-bnez t1, .L_rsqrt_loop
-jalr x0, ra, 0
-.L_rsqrt_branch:
-bne t5, t2, .L_rsqrt_next
-bnez t6, .L_rsqrt_next
-mul t4, t4, a1
-beqz t4, .L_rsqrt_store
-j .L_rsqrt_next
-.L_rsqrt_zero:
-li a0, 0
-jalr x0, ra, 0
-
-.globl __q16_rcp
-__q16_rcp:
-beqz a0, .L_rcp_max
-bltz a0, .L_rcp_neg
-li t0, 2
-bgeu t0, a0, .L_rcp_max
-neg t1, a0
-divu a0, t1, a0
-addi a0, a0, 1
-jalr x0, ra, 0
-.L_rcp_neg:
-neg t1, a0
-li t0, 2
-lui a0, 0x80000
-bgeu t0, t1, .L_rcp_ret
-li a0, -1
-divu a0, a0, t1
-not a0, a0
-jalr x0, ra, 0
-.L_rcp_max:
-lui a0, 0x80000
-addi a0, a0, -1
-.L_rcp_ret:
-jalr x0, ra, 0
-|}
-
-let runtime_m = {|
-|}
-
-let runtime_zbb = {|
-.globl __min
-__min:
-blt a0, a1, .L_min_ret
-mv a0, a1
-.L_min_ret:
-jalr x0, ra, 0
-
-.globl __max
-__max:
-bge a0, a1, .L_max_ret
-mv a0, a1
-.L_max_ret:
-jalr x0, ra, 0
-
-.globl __minu
-__minu:
-bltu a0, a1, .L_minu_ret
-mv a0, a1
-.L_minu_ret:
-jalr x0, ra, 0
-
-.globl __maxu
-__maxu:
-bgeu a0, a1, .L_maxu_ret
-mv a0, a1
-.L_maxu_ret:
-jalr x0, ra, 0
-
-.globl __andn
-__andn:
-not a1, a1
-and a0, a0, a1
-jalr x0, ra, 0
-
-.globl __orn
-__orn:
-not a1, a1
-or a0, a0, a1
-jalr x0, ra, 0
-
-.globl __xnor
-__xnor:
-xor a0, a0, a1
-not a0, a0
-jalr x0, ra, 0
-
-.globl __sext_b
-__sext_b:
-slli a0, a0, 24
-srai a0, a0, 24
-jalr x0, ra, 0
-
-.globl __sext_h
-__sext_h:
-slli a0, a0, 16
-srai a0, a0, 16
-jalr x0, ra, 0
-
-.globl __clz
-__clz:
-beqz a0, .L_clz_zero
-li t0, 0
-srli t1, a0, 16
-bnez t1, .L_clz_8
-addi t0, t0, 16
-slli a0, a0, 16
-.L_clz_8:
-srli t1, a0, 24
-bnez t1, .L_clz_4
-addi t0, t0, 8
-slli a0, a0, 8
-.L_clz_4:
-srli t1, a0, 28
-bnez t1, .L_clz_2
-addi t0, t0, 4
-slli a0, a0, 4
-.L_clz_2:
-srli t1, a0, 30
-bnez t1, .L_clz_1
-addi t0, t0, 2
-slli a0, a0, 2
-.L_clz_1:
-bltz a0, .L_clz_done
-addi t0, t0, 1
-.L_clz_done:
-mv a0, t0
-jalr x0, ra, 0
-.L_clz_zero:
-li a0, 32
-jalr x0, ra, 0
-|}
 
 (*遠すぎる条件分岐を直す
    条件分岐(beqz など)は ±4KB までしか飛べない。フォールスルー化で j が消えると、
@@ -939,13 +589,13 @@ let relax (text : string) : string =
   let lines = String.split_on_char '\n' text in
   String.concat "\n" (pass lines)
 
-let emit_program ?(regalloc = false) ?(opt3 = false) (md : mode) (mrc : march) (p : program) : string =
+let emit_program ?(regalloc = false) ?(opt3 = false) ?(runtime_asm = "") (p : program) : string =
   Buffer.clear buf;
   mmio_marks := opt3;
   relax_count := 0;
   Printf.bprintf buf ".section .text\n";
 
-  List.iter (emit_func ~regalloc ~opt3 md mrc) p.funcs;
+  List.iter (emit_func ~regalloc ~opt3) p.funcs;
   (*ロード使用ハザードを避けるように並べかえる(runtime対象外)*)
   if opt3 then begin
     let s = Buffer.contents buf in
@@ -956,18 +606,16 @@ let emit_program ?(regalloc = false) ?(opt3 = false) (md : mode) (mrc : march) (
   (let s = Buffer.contents buf in
    Buffer.clear buf;
    Buffer.add_string buf (relax s));                                                                                      
-  ();
-  (match mrc with
-    | I -> (if md = Off then Buffer.add_string buf runtime_math_to_i;
-            Buffer.add_string buf runtime_m;
-            Buffer.add_string buf runtime_zbb)
-    | Im -> (if md = Off then Buffer.add_string buf runtime_math_to_m;
-            Buffer.add_string buf runtime_zbb)
-    | Im_zbb -> if md = Off then Buffer.add_string buf runtime_math_to_zbb);
+  (* アセンブリ版の標準ライブラリを結合 (Schedule / relax の対象外) *)
+  if runtime_asm <> "" then begin
+    Printf.bprintf buf "\n%s\n" runtime_asm
+  end;
   (*定数データ*)
-  if p.consts <> [] then begin
+  if p.consts <> [] || p.strs <> [] then begin
     Printf.bprintf buf "\n.section .rodata\n";
-    Printf.bprintf buf ".p2align 2\n";
+    Printf.bprintf buf ".p2align 2\n"
+  end;
+  if p.consts <> [] then begin
     List.iter (fun (name, words) ->
       Printf.bprintf buf ".globl %s\n" name;
       Printf.bprintf buf "%s:\n" name;
@@ -975,7 +623,6 @@ let emit_program ?(regalloc = false) ?(opt3 = false) (md : mode) (mrc : march) (
   end;
   (*print の文字列:1 文字 1 バイト、末尾 0(ワードの const の後ろに置くので、const の 4 バイト境界はずれない)*)
   if p.strs <> [] then begin
-    if p.consts = [] then Printf.bprintf buf "\n.section .rodata\n";
     List.iter (fun (name, str) ->
       Printf.bprintf buf ".globl %s\n" name;
       Printf.bprintf buf "%s:\n" name;
