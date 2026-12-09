@@ -1787,63 +1787,65 @@ type stdlib = {
 let make_stdlib (cfg : Target.stdlib_config) : stdlib =
   let accel = cfg.Target.target.Target.accel in
   let march = cfg.Target.target.Target.march in
-  let use_rq =
-    match cfg.Target.mode with
-    | Target.Auto -> cfg.Target.opt_level >= 3 && march <> Target.I
-    | Target.Rq -> true
-    | Target.Asm -> false
+  let stdlib_mode = match cfg.Target.mode_opt with
+    | Some m -> m
+    | None ->
+        if cfg.Target.opt_level >= 3 && march <> Target.I then Target.Rq
+        else if cfg.Target.opt_level <= 1 then Target.Asm
+        else Target.Hybrid
   in
   let rq_custom, asm, sigs =
-    if use_rq then
-      let rq =
-        match accel, march with
-        | Target.Off, Target.I -> rq_im_to_i ^ rq_im_zbb_to_i ^ rq_math_to_i
-        | Target.Off, Target.Im -> rq_im_zbb_to_i ^ rq_math_to_im
-        | Target.Off, Target.Im_zbb -> rq_math_to_im_zbb
-        | _, Target.I -> rq_im_to_i ^ rq_im_zbb_to_i
-        | _, Target.Im -> rq_im_zbb_to_i
-        | _, Target.Im_zbb -> ""
-      in
-      (rq, "", [])
-    else if cfg.Target.do_inline then
-      match accel, march with
-      | Target.Off, Target.I ->
-          (rq_im_to_i_light ^ rq_im_zbb_to_i,
-           asm_clz ^ asm_im_to_i_heavy ^ asm_math_to_i,
-                     sig_im_to_i_heavy @ sig_math_to_i)
-      | Target.Off, Target.Im ->
-          (rq_im_zbb_to_i ^ rq_math_to_im_light,
-           asm_math_to_im_heavy,
-           sig_math_to_im_heavy)
-      | Target.Off, Target.Im_zbb ->
-          (rq_math_to_im_zbb_light,
-           asm_math_to_im_zbb_heavy,
-           sig_math_to_im_zbb_heavy)
-      | _, Target.I ->
-          (rq_im_to_i_light ^ rq_im_zbb_to_i,
-           asm_clz ^ asm_im_to_i_heavy,
-                     sig_im_to_i_heavy)
-      | _, Target.Im ->
-          (rq_im_zbb_to_i, "", [])
-      | _, Target.Im_zbb -> ("", "", [])
-    else
-      match accel, march with
-      | Target.Off, Target.I ->
-          ("",
-           asm_im_to_i ^ asm_im_zbb_to_i ^ asm_math_to_i,
-           sig_im_to_i @ sig_im_zbb_to_i @ sig_math_to_i)
-      | Target.Off, Target.Im ->
-          ("",
-           asm_im_zbb_to_i ^ asm_math_to_im,
-           sig_im_zbb_to_i @ sig_math_to_im)
-      | Target.Off, Target.Im_zbb ->
-          ("", asm_math_to_im_zbb, sig_math_to_im_zbb)
-      | _, Target.I ->
-          ("",
-           asm_im_to_i ^ asm_im_zbb_to_i,
-           sig_im_to_i @ sig_im_zbb_to_i)
-      | _, Target.Im ->
-          ("", asm_im_zbb_to_i, sig_im_zbb_to_i)
-      | _, Target.Im_zbb -> ("", "", [])
+    match stdlib_mode with
+    | Target.Rq ->
+        let rq =
+            match accel, march with
+            | Target.Off, Target.I -> rq_im_to_i ^ rq_im_zbb_to_i ^ rq_math_to_i
+            | Target.Off, Target.Im -> rq_im_zbb_to_i ^ rq_math_to_im
+            | Target.Off, Target.Im_zbb -> rq_math_to_im_zbb
+            | _, Target.I -> rq_im_to_i ^ rq_im_zbb_to_i
+            | _, Target.Im -> rq_im_zbb_to_i
+            | _, Target.Im_zbb -> ""
+        in
+        (rq, "", [])
+    | Target.Asm ->
+        (match accel, march with
+        | Target.Off, Target.I ->
+            ("",
+            asm_im_to_i ^ asm_im_zbb_to_i ^ asm_math_to_i,
+            sig_im_to_i @ sig_im_zbb_to_i @ sig_math_to_i)
+        | Target.Off, Target.Im ->
+            ("",
+            asm_im_zbb_to_i ^ asm_math_to_im,
+            sig_im_zbb_to_i @ sig_math_to_im)
+        | Target.Off, Target.Im_zbb ->
+            ("", asm_math_to_im_zbb, sig_math_to_im_zbb)
+        | _, Target.I ->
+            ("",
+            asm_im_to_i ^ asm_im_zbb_to_i,
+            sig_im_to_i @ sig_im_zbb_to_i)
+        | _, Target.Im ->
+            ("", asm_im_zbb_to_i, sig_im_zbb_to_i)
+        | _, Target.Im_zbb -> ("", "", []))
+    | Target.Hybrid ->
+        (match accel, march with
+        | Target.Off, Target.I ->
+            (rq_im_to_i_light ^ rq_im_zbb_to_i,
+            asm_clz ^ asm_im_to_i_heavy ^ asm_math_to_i,
+                        sig_im_to_i_heavy @ sig_math_to_i)
+        | Target.Off, Target.Im ->
+            (rq_im_zbb_to_i ^ rq_math_to_im_light,
+            asm_math_to_im_heavy,
+            sig_math_to_im_heavy)
+        | Target.Off, Target.Im_zbb ->
+            (rq_math_to_im_zbb_light,
+            asm_math_to_im_zbb_heavy,
+            sig_math_to_im_zbb_heavy)
+        | _, Target.I ->
+            (rq_im_to_i_light ^ rq_im_zbb_to_i,
+            asm_clz ^ asm_im_to_i_heavy,
+                        sig_im_to_i_heavy)
+        | _, Target.Im ->
+            (rq_im_zbb_to_i, "", [])
+        | _, Target.Im_zbb -> ("", "", []))
   in
   { rq = rq_custom ^ rq_default; asm; sigs }
