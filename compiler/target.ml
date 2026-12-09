@@ -1,6 +1,6 @@
 type accel = Off | Math | Rand | Isect
 type march = I | Im | Im_zbb
-type stdlib_mode = Auto | Rq | Asm
+type stdlib_mode = Rq | Asm | Hybrid
 
 type t = {
   accel : accel;
@@ -9,8 +9,7 @@ type t = {
 
 type stdlib_config = {
   target : t;
-  mode : stdlib_mode;
+  mode_opt : stdlib_mode option;
   opt_level : int;
-  do_inline : bool;
 }
 

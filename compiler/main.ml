@@ -32,7 +32,7 @@ let () =
     ("--inline", Arg.Set inline_flag, "Inline all function calls");
     ("--fold", Arg.Set fold_flag, "Constant folding / propagation");
     ("--regalloc", Arg.Set regalloc_flag, "Linear-scan register allocation");
-    ("--stdlib", Arg.Set_string stdlib_mode, "Standard library implementation (rq|asm)");
+    ("--stdlib", Arg.Set_string stdlib_mode, "Standard library implementation (rq|asm|hybrid)");
   ] in
 
   Arg.parse speclist (fun f -> input_file := f) "Usage: rayqc <input.rq> -o <output.s>";
@@ -61,15 +61,16 @@ let () =
   let do_fold = !fold_flag || !opt_level >= 1 in
   let do_regalloc = !regalloc_flag || !opt_level >= 2 in
   let do_o3 = !opt_level >= 3 in 
-  let mode = match !stdlib_mode with
-    | "" -> Target.Auto
-    | "rq" -> Target.Rq
-    | "asm" -> Target.Asm
+  let mode_opt = match !stdlib_mode with
+    | "" -> None
+    | "rq" -> Some Target.Rq
+    | "asm" -> Some Target.Asm
+    | "hybrid" -> Some Target.Hybrid
     | _ -> prerr_endline ("Unknown stdlib mode: " ^ !stdlib_mode); exit 1
   in
 
   (* モードに合わせた標準ライブラリを構成 *)
-  let stdlib = Builtins.make_stdlib { Target.target; mode; opt_level = !opt_level; do_inline } in
+  let stdlib = Builtins.make_stdlib { Target.target; mode_opt; opt_level = !opt_level } in
   (* 標準ライブラリとユーザーコードを別々にパース *)
   let stdlib_ast = parse_lexbuf "<stdlib>" (Lexing.from_string stdlib.rq) in
   let ch = open_in !input_file in
