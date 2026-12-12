@@ -99,23 +99,25 @@ hw\fpga\build_bit.bat RV32IM_pipe1 build\tests\hex\smoke.hex 10
 
 ### 評価用 `.hex` 一式 (`build\eval_hex\`) と一括ビットストリーム生成
 
-`origin/feat/rayqc` (`aa832a4`) のコンパイラでビルドした評価用 `.hex` 17本を `build\eval_hex\` に配置しています（実機 VGA 表示＋UART 出力の両立版 `zbb_isect_O3_vga.hex` は `build\programs\raytracer\main_ar_vga.hex` にもコピー済み）。
+`main` (`433679b` / PR #66) のコンパイラでビルドした評価用 `.hex` **26本**（`RV32I` / `RV32IM` / `RV32IM_Zbb` / `MathOnly` / `Rand分離` × `-O0〜-O3`、VGA ミラー 4 本、実機 VGA+UART 両立版 `zbb_isect_O3_vga.hex`、`1080p 500spp` 版 `zbb_isect_O3_1080p_500spp.hex`）を `build\eval_hex\` に生成し、**37 構成**を一括ビルド・実機計測できるよう [`build_all_bits.bat`](build_all_bits.bat) を整備しています。
 
 ```bat
 :: まず高速に実機計測・VGA表示確認ができる Accel + VGA の 10 本を生成 (既存 .bit はスキップ)
 hw\fpga\build_all_bits.bat fast
 
-:: 最適化比較 16 本 / 乗算比較 10 本 / VGA 3 本を個別に回す場合
+:: グループ別ビルド (vga=3 / opt=20 / mul=10 / rv32i=4 / core=33)
 hw\fpga\build_all_bits.bat vga
 hw\fpga\build_all_bits.bat opt
 hw\fpga\build_all_bits.bat mul
+hw\fpga\build_all_bits.bat rv32i
 
-:: 全 29 本を一括生成 (第2引数=1 で強制再ビルド、第3引数で CLK_DIV 指定)
+:: 全 37 本を一括生成 (第2引数=1 で強制再ビルド、第3引数で CLK_DIV 指定)
 hw\fpga\build_all_bits.bat all
 ```
 
-* 進捗・成否ログ: `build\vivado_bit\build_all_status.log`
-* 実測値記入テンプレート: [cycles_template.csv](cycles_template.csv)（計測した行を残して `tools/eval_table.py --cycles ...` へ渡します）
+* 進捗・成否ログ：`build\vivado_bit\build_all_status.log`
+* Linux FPGA 連続実測・検証：`tools/bench_fpga.sh` ＆ [`tools/collect_bench.py`](../../tools/collect_bench.py)（全 `.ppm` の SHA-256 `75aedea9a2994332` 一致検証＋CSV 自動反映）
+* 確定実測データ・詳細レポート：[cycles_template.csv](cycles_template.csv)、[vivado_summary.csv](vivado_summary.csv)、[eval_report.md](eval_report.md)、[`tools/plot_eval.py`](../../tools/plot_eval.py)
 
 ---
 
