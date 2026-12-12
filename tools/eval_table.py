@@ -46,11 +46,15 @@ def to_float(val):
     return float(val)
 
 
-def load_sweep_metrics(sweep_dir):
-    """Load hardware metrics per config from summary.csv and report fallbacks."""
-    csv_path = os.path.join(sweep_dir, "summary.csv")
+def load_sweep_metrics(sweep_dir, hw_csv=None):
+    """Load hardware metrics per config from summary CSV and report fallbacks."""
+    if hw_csv:
+        csv_path = hw_csv
+    else:
+        sweep_csv = os.path.join(sweep_dir, "summary.csv")
+        csv_path = sweep_csv if os.path.exists(sweep_csv) else "hw/fpga/vivado_summary.csv"
     if not os.path.exists(csv_path):
-        raise FileNotFoundError(f"summary.csv not found in {sweep_dir}")
+        raise FileNotFoundError(f"Vivado summary CSV not found: {csv_path}")
 
     metrics = {}
     order = []
@@ -267,13 +271,14 @@ def write_out_csv(out_csv, rows):
 def main():
     ap = argparse.ArgumentParser(description="RaySC-V Vivado & Cycle Evaluation Table Generator")
     ap.add_argument("--sweep-dir", default="build/vivado_sweep", help="Vivado sweep directory")
+    ap.add_argument("--hw-csv", default=None, help="Explicit Vivado summary CSV path (fallback: hw/fpga/vivado_summary.csv)")
     ap.add_argument("--cycles", help="CSV with columns: label,opt,hw_config,cycles[,instret]")
     ap.add_argument("--baseline", help="Baseline label in --cycles CSV (default: first row)")
     ap.add_argument("--sim-clock-mhz", type=float, default=50.0, help="Fixed clock frequency in MHz (default: 50.0)")
     ap.add_argument("--out-csv", help="Optional path to export combined evaluation CSV")
     args = ap.parse_args()
 
-    metrics, order = load_sweep_metrics(args.sweep_dir)
+    metrics, order = load_sweep_metrics(args.sweep_dir, args.hw_csv)
 
     if not args.cycles:
         print(format_hw_table(metrics, order))
